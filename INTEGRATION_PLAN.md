@@ -1301,3 +1301,8 @@ Built for it (Phase 0):
 - `tools/burndown_analyse.py`: capacity to each line (and where the production lines would have fired) against
   the data sheet, the knee, the resistance at each load step, the SoC error of the shunt and the batteries, BMS vs
   shunt current, current sharing, the cutoff timeline, the recharge; `curve.csv`. Tested on a simulated burndown.
+- Bench (ef5af7b, simulators, Victron control on for the run as on the van): the recorder as user aetherrv with a
+  probe at 90 % (20 s) and a forced abort after 60 s: probe off (MCS7 `electric` false, confirmed by the MCS7), back
+  on 22 s later (confirmed), abort: `electric` false, `inverter_mode` 3, `mppt_mode` 1, each confirmed by the Cerbo
+  simulator; 111 columns every 2 s. (A first run with Victron control off showed the recorder stays passive when the
+  MultiPlus isn't in Inverter Only, as designed.)
