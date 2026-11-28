@@ -1266,3 +1266,9 @@ and his shunt reading 13–17 %, and it dropped his whole DC bus. Every battery 
   (default `hold_s`): near the BMS's 2.7 ± 0.05 V cut-off a cell falls fast, and a 2-minute hold there is too long.
   derive also publishes, and history records, `energy.battery.min_cell_v` (the lowest cell of any battery reporting),
   so the next deep discharge gives this bank's own curve near empty beside the shunt's count, to tune the lines.
+- On the van (owner: "2.85 V heaters / 2.80 V Pi, 30 s" and "Deploy it"), heaters idle: 42f69c5 installed;
+  `heater_off_cell_v = 2.85`, `shutdown_cell_v = 2.80`, `cell_hold_s = 30` added under `[power]` (backup
+  `aetherrv.toml.pre-cellguard-20261128`, section and parse checked, root:root 644 kept); only power-guard, espar,
+  rixens, alerts and the panel restarted. `power.shutdown` shows the lowest cell 3.369 V (battery 401) with 2.85 /
+  2.80 and a 30 s hold, no cause, no lockout, no latch file; no alerts, no failed unit, no warnings. derive and
+  history were not restarted, so `energy.battery.min_cell_v` isn't recorded until they are.
