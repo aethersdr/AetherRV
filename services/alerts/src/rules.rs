@@ -55,17 +55,35 @@ pub fn r_power_shutdown(s_: &dyn StateView, _c: &Ctx) -> RuleResult {
         let detail = if done.is_empty() { "Nothing was heating any more.".to_string() } else { done };
         // the voltage backstop (2026-11-28): say the voltage, not a SoC that may read high (or be missing: the
         // backstop matters most when no SoC is read at all)
-        let at = match (h.get("by").and_then(Value::as_str), h.get("volts").and_then(Value::as_f64)) {
-            (Some("voltage"), Some(v)) => format!("{v:.1} V"),
-            _ => format!("{}%", f(Some(key(h, "soc")?), 0)?),
+        let by = h.get("by").and_then(Value::as_str);
+        let title = match (by, h.get("volts").and_then(Value::as_f64), h.get("min_cell_v").and_then(Value::as_f64)) {
+            (Some("cell"), _, Some(c)) => format!("Heaters turned off: a battery cell at {c:.2} V"),
+            (Some("voltage"), Some(v), _) => format!("Heaters turned off: house battery at {v:.1} V"),
+            _ => format!("Heaters turned off: house battery at {}%", f(Some(key(h, "soc")?), 0)?),
         };
-        out.push(fd("power.heaters_off", Serious, format!("Heaters turned off: house battery at {at}"), detail, "victron"));
+        out.push(fd("power.heaters_off", Serious, title, detail, "victron"));
     }
     let p = s_.get("power.shutdown");
     let empty = Map::new();
     let p = if truthy(p.as_ref()) { obj(p.as_ref().unwrap())? } else { &empty };
     let by_volts = p.get("cause").and_then(Value::as_str) == Some("voltage");
-    if !is_none(p.get("in_s")) && by_volts {
+    let by_cell = p.get("cause").and_then(Value::as_str) == Some("cell");
+    if !is_none(p.get("in_s")) && by_cell {
+        let v = |k: &str| p.get(k).and_then(Value::as_f64).map_or("?".to_string(), |x| format!("{x:.2}"));
+        out.push(fd(
+            "power.shutdown",
+            Critical,
+            format!("Console shutting down in {} s", s(Some(key(p, "in_s")?))),
+            format!(
+                "Battery {}'s lowest cell is at {} V and not charging, whatever the pack voltage and charge read. AetherRV \
+                 powers the Pi off cleanly at {} V a cell before that battery's BMS cuts power. Start charging to cancel.",
+                p.get("min_cell_battery").and_then(Value::as_str).unwrap_or("?"),
+                v("min_cell_v"),
+                v("shutdown_cell_v")
+            ),
+            "victron",
+        ));
+    } else if !is_none(p.get("in_s")) && by_volts {
         let v = |k: &str| p.get(k).and_then(Value::as_f64).map_or("?".to_string(), |x| format!("{x:.1}"));
         out.push(fd(
             "power.shutdown",

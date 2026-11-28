@@ -133,7 +133,8 @@ impl Espar {
         let dec = Decoder::new(DEVICE, dev.f64("diag_interval_s", 5.0), dev.bool("diag_scan", false));
         let p = cfg.at("power");
         let lockout = LockoutTracker::persisted(p.f64("heater_off_soc", 10.0), p.f64("hold_s", 120.0), &opts.lockout_path)
-            .with_volts(p.opt_f64("heater_off_v"));
+            .with_volts(p.opt_f64("heater_off_v"))
+            .with_cells(p.opt_f64("heater_off_cell_v"));
         Ok(Arc::new(Espar {
             core: Arc::new(Mutex::new(Core { ctl, dec })),
             can,

@@ -245,3 +245,7 @@ heater_wait_s = 600     # before the power-off: wait for the heaters' after-runs
 # read 20+ points high). For a 12 V LiFePO4 bank:
 # heater_off_v = 12.0   # about 9 % at rest
 # shutdown_v = 11.6     # above a typical 11.2 V inverter cut-off and the BMS's own disconnect
+# Low-cell guard (off unless set): the same on the lowest cell of any battery read over Bluetooth ([device.epoch_ble]),
+# which a weak cell reaches (and its BMS cuts off at, 2.7 V on the EPOCH B12460A) while the pack still looks fine:
+# heater_off_cell_v = 3.00
+# shutdown_cell_v = 2.90

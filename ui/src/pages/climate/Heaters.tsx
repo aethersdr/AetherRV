@@ -36,8 +36,9 @@ const LOCK_KEYS = ["power.heat_lockout", "power.shutdown"];
 const LockoutLine = memo(function LockoutLine() {
   const v = useSelect(LOCK_KEYS, gt => {
     if (gt("power.heat_lockout") !== true) return null;
-    const sd = gt<{ soc?: number | null; volts?: number | null; lockout_by?: string | null }>("power.shutdown");
-    // the voltage backstop (owner, 2026-11-28): say the voltage, not a charge reading that may be high
+    const sd = gt<{ soc?: number | null; volts?: number | null; min_cell_v?: number | null; lockout_by?: string | null }>("power.shutdown");
+    // the voltage backstop and the low-cell guard (owner, 2026-11-28): say the voltage, not a charge reading that may be high
+    if (sd?.lockout_by === "cell" && sd.min_cell_v != null) return { at: `cell ${sd.min_cell_v.toFixed(2)} V · ` };
     if (sd?.lockout_by === "voltage" && sd.volts != null) return { at: `${sd.volts.toFixed(1)} V · ` };
     return { at: sd?.soc == null ? "low · " : `${Math.round(sd.soc)} % · ` };
   });

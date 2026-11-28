@@ -12,6 +12,12 @@
 //! voltage ([`bank_volts`]) has been at or below it for `hold_s` while not charging, whatever the SoC says (the
 //! shunt read 12 points high, the batteries' own SoC 26, before a full charge on 11-27). A lockout the voltage set
 //! lifts only when charging: the voltage bounces back as soon as a load stops.
+//!
+//! Low-cell guard (owner, 2026-11-28; `[power] heater_off_cell_v`, off unless set): the same lockout once the lowest
+//! cell of any battery reporting over Bluetooth ([`bank_min_cell`]) has been at or below it for `hold_s` while not
+//! charging. A weak cell trips the battery's BMS (2.7 V a cell on the EPOCH B12460A) while the pack voltage and every
+//! SoC still look fine: on one owner's unbalanced pack, at 11.03 V with the shunt reading 13–17 %. Lifts only when
+//! charging, as the voltage backstop.
 
 use aetherrv_core::state::{StateExt, StateView};
 use serde::{Deserialize, Serialize};
@@ -62,6 +68,24 @@ pub fn bank_volts(s: &dyn StateView) -> (Option<f64>, Option<&'static str>) {
     }
 }
 
+/// `(lowest cell voltage, battery name)` over the batteries reporting over Bluetooth (`batteries.ble`, `ok`), or `None`.
+pub fn bank_min_cell(s: &dyn StateView) -> Option<(f64, String)> {
+    let mut best: Option<(f64, String)> = None;
+    for r in s.list("batteries.ble") {
+        if !aetherrv_core::config::truthy(r.get("ok").unwrap_or(&serde_json::Value::Null)) {
+            continue;
+        }
+        let name = r.get("name").and_then(|n| n.as_str()).unwrap_or("?");
+        let cells = r.get("cells").and_then(|c| c.as_array()).cloned().unwrap_or_default();
+        for c in cells.iter().filter_map(|c| c.as_f64()).filter(|c| *c > 0.5) {
+            if best.as_ref().is_none_or(|(b, _)| c < *b) {
+                best = Some((c, name.to_string()));
+            }
+        }
+    }
+    best
+}
+
 pub fn charging(s: &dyn StateView) -> bool {
     if let (Some(cur), Some(age)) = (s.num("victron.battery.current"), s.age("victron.battery.current"))
         && age < FRESH_S
@@ -84,9 +108,12 @@ pub struct Latch {
     pub lockout: bool,
     /// Unix time the latch last changed.
     pub t: f64,
-    /// The bank voltage set it (lifts only when charging). Absent in a latch saved before 2026-11-28.
+    /// The bank voltage or a cell set it (lifts only when charging). Absent in a latch saved before 2026-11-28.
     #[serde(default)]
     pub by_voltage: bool,
+    /// A cell set (or also held) it.
+    #[serde(default)]
+    pub by_cell: bool,
 }
 
 pub struct LockoutTracker {
@@ -97,8 +124,13 @@ pub struct LockoutTracker {
     /// The voltage backstop (V), off when `None`.
     pub heater_off_v: Option<f64>,
     pub volt_low_since: Option<f64>,
-    /// The voltage set (or also held) the current lockout.
+    /// The bank voltage or a cell set (or also held) the current lockout: only a charge lifts it.
     pub by_voltage: bool,
+    /// The low-cell guard (V a cell), off when `None`.
+    pub heater_off_cell_v: Option<f64>,
+    pub cell_low_since: Option<f64>,
+    /// A cell set (or also held) the current lockout (for the alerts and the banner).
+    pub by_cell: bool,
     path: Option<PathBuf>,
 }
 
@@ -112,8 +144,17 @@ impl LockoutTracker {
             heater_off_v: None,
             volt_low_since: None,
             by_voltage: false,
+            heater_off_cell_v: None,
+            cell_low_since: None,
+            by_cell: false,
             path: None,
         }
+    }
+
+    /// With the low-cell guard at `volts` a cell (`[power] heater_off_cell_v`; `None` leaves it off).
+    pub fn with_cells(mut self, volts: Option<f64>) -> Self {
+        self.heater_off_cell_v = volts;
+        self
     }
 
     /// With the voltage backstop at `volts` (`[power] heater_off_v`; `None` leaves it off).
@@ -131,7 +172,8 @@ impl LockoutTracker {
             tracing::warn!("heat lockout latched from before the restart ({})", p.display());
         }
         LockoutTracker {
-            by_voltage: lockout && latch.is_some_and(|l| l.by_voltage),
+            by_voltage: lockout && latch.as_ref().is_some_and(|l| l.by_voltage),
+            by_cell: lockout && latch.is_some_and(|l| l.by_cell),
             lockout,
             path: Some(p),
             ..LockoutTracker::new(heater_off_soc, hold_s)
@@ -143,11 +185,17 @@ impl LockoutTracker {
         self.tick_v(soc, None, chg, now)
     }
 
-    /// One tick: locks out after `hold_s` at or below the SoC line, or the voltage line, while not charging; lifts
-    /// when neither is low and charging, or (a lockout the SoC alone set) the SoC is 2 % above its line.
+    /// One tick on the SoC and the bank voltage (no cell reading).
     pub fn tick_v(&mut self, soc: Option<f64>, volts: Option<f64>, chg: bool, now: f64) -> Change {
+        self.tick_full(soc, volts, None, chg, now)
+    }
+
+    /// One tick: locks out after `hold_s` at or below the SoC line, the voltage line or the cell line, while not
+    /// charging; lifts when none is low and charging, or (a lockout the SoC alone set) the SoC is 2 % above its line.
+    pub fn tick_full(&mut self, soc: Option<f64>, volts: Option<f64>, min_cell: Option<f64>, chg: bool, now: f64) -> Change {
         let soc_low = soc.is_some_and(|s| s <= self.heater_off_soc) && !chg;
         let volt_low = matches!((self.heater_off_v, volts), (Some(lim), Some(v)) if v <= lim) && !chg;
+        let cell_low = matches!((self.heater_off_cell_v, min_cell), (Some(lim), Some(c)) if c <= lim) && !chg;
         let held = |since: &mut Option<f64>, low: bool| {
             if low {
                 now - *since.get_or_insert(now) >= self.hold_s
@@ -158,24 +206,32 @@ impl LockoutTracker {
         };
         let soc_trip = held(&mut self.heat_low_since, soc_low);
         let volt_trip = held(&mut self.volt_low_since, volt_low);
+        let cell_trip = held(&mut self.cell_low_since, cell_low);
         let mut ch = Change::None;
-        if volt_trip && self.lockout && !self.by_voltage {
-            self.by_voltage = true; // the voltage now holds it too: only a charge lifts it
+        if self.lockout && ((volt_trip || cell_trip) && !self.by_voltage || cell_trip && !self.by_cell) {
+            // a voltage or a cell now holds it too: only a charge lifts it
+            self.by_voltage = true;
+            self.by_cell |= cell_trip;
             self.save(now);
         }
-        if (soc_trip || volt_trip) && !self.lockout {
+        if (soc_trip || volt_trip || cell_trip) && !self.lockout {
             self.lockout = true;
-            self.by_voltage = volt_trip;
+            self.by_voltage = volt_trip || cell_trip;
+            self.by_cell = cell_trip;
             let v = volts.map_or("?".into(), |v| format!("{v:.2} V"));
-            tracing::warn!("house battery at {:.1}% / {v}: heat locked out (by {})", soc.unwrap_or(0.0), if volt_trip { "voltage" } else { "SoC" });
+            let c = min_cell.map_or("?".into(), |c| format!("{c:.3} V"));
+            let by = if cell_trip { "a cell" } else if volt_trip { "voltage" } else { "SoC" };
+            tracing::warn!("house battery at {:.1}% / {v}, lowest cell {c}: heat locked out (by {by})", soc.unwrap_or(0.0));
             ch = Change::Locked;
         } else if self.lockout
             && !soc_low
             && !volt_low
+            && !cell_low
             && (chg || (!self.by_voltage && soc.is_some_and(|s| s > self.heater_off_soc + 2.0)))
         {
             self.lockout = false;
             self.by_voltage = false;
+            self.by_cell = false;
             tracing::warn!("house battery recovered ({soc:?}%, {volts:?} V, charging={chg}): heat lockout lifted");
             ch = Change::Lifted;
         }
@@ -185,12 +241,13 @@ impl LockoutTracker {
         ch
     }
 
-    /// Tick from a state view (bank_soc, bank_volts + charging).
+    /// Tick from a state view (bank_soc, bank_volts, bank_min_cell + charging).
     pub fn tick_state(&mut self, s: &dyn StateView, now: f64) -> Change {
         let (soc, _) = bank_soc(s);
         let (volts, _) = bank_volts(s);
+        let cell = bank_min_cell(s).map(|c| c.0);
         let chg = charging(s);
-        self.tick_v(soc, volts, chg, now)
+        self.tick_full(soc, volts, cell, chg, now)
     }
 
     fn save(&self, now: f64) {
@@ -199,7 +256,8 @@ impl LockoutTracker {
                 let _ = std::fs::create_dir_all(d);
             }
             let tmp = p.with_extension("tmp");
-            let body = serde_json::to_string(&Latch { lockout: self.lockout, t: now, by_voltage: self.by_voltage }).unwrap();
+            let body = serde_json::to_string(&Latch { lockout: self.lockout, t: now, by_voltage: self.by_voltage, by_cell: self.by_cell })
+                .unwrap();
             if let Err(e) = std::fs::write(&tmp, body).and_then(|_| std::fs::rename(&tmp, p)) {
                 tracing::error!("heat lockout latch not saved ({}): {e}", p.display());
             }
@@ -305,6 +363,45 @@ mod tests {
         // the SoC alone recovering (a resync, a wrong source) no longer lifts it
         assert_eq!(t.tick_v(Some(30.0), Some(12.9), false, 300.0), Change::None);
         assert_eq!(t.tick_v(Some(30.0), Some(13.4), true, 310.0), Change::Lifted);
+    }
+
+    #[test]
+    fn the_lowest_cell_of_the_batteries_reporting() {
+        let s = StateStore::new();
+        assert_eq!(bank_min_cell(&s), None);
+        s.update([("batteries.ble", json!([
+            {"name": "296", "ok": true, "cells": [3.301, 3.305, 3.299, 3.302]},
+            {"name": "337", "ok": true, "cells": [3.31, 2.981, 3.30, 3.305]},
+            {"name": "354", "ok": false, "cells": [2.5, 2.5, 2.5, 2.5]},
+            {"name": "401", "ok": true, "cells": null},
+            {"name": "402", "ok": true, "cells": [0.0, 3.3]}]))]);
+        assert_eq!(bank_min_cell(&s), Some((2.981, "337".to_string())), "only batteries reporting; no 0 V placeholder");
+    }
+
+    #[test]
+    fn a_weak_cell_locks_out_while_the_pack_and_the_soc_look_fine() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("lockout.json");
+        // the pack at 12.6 V and the SoC at 30 %, one cell at 2.98 V
+        let mut t = LockoutTracker::persisted(10.0, 120.0, &p).with_volts(Some(12.0)).with_cells(Some(3.0));
+        assert_eq!(t.tick_full(Some(30.0), Some(12.6), Some(2.98), false, 0.0), Change::None);
+        assert_eq!(t.tick_full(Some(30.0), Some(12.6), Some(2.98), false, 121.0), Change::Locked);
+        assert!(t.by_voltage && t.by_cell);
+        // the load stops, the cell recovers to 3.2 V: still locked (only a charge lifts it), across a restart too
+        assert_eq!(t.tick_full(Some(30.0), Some(13.0), Some(3.2), false, 200.0), Change::None);
+        let mut t2 = LockoutTracker::persisted(10.0, 120.0, &p).with_volts(Some(12.0)).with_cells(Some(3.0));
+        assert!(t2.lockout && t2.by_cell);
+        assert_eq!(t2.tick_full(Some(30.0), Some(13.0), Some(3.2), true, 300.0), Change::Lifted);
+        assert!(!t2.by_cell);
+        // off unless set; no cell reading never trips it; charging never trips it
+        let mut off = LockoutTracker::new(10.0, 120.0);
+        off.tick_full(Some(30.0), Some(12.6), Some(2.5), false, 0.0);
+        assert_eq!(off.tick_full(Some(30.0), Some(12.6), Some(2.5), false, 500.0), Change::None);
+        let mut on = LockoutTracker::new(10.0, 120.0).with_cells(Some(3.0));
+        on.tick_full(Some(30.0), Some(12.6), None, false, 0.0);
+        assert_eq!(on.tick_full(Some(30.0), Some(12.6), None, false, 500.0), Change::None);
+        on.tick_full(Some(30.0), Some(12.6), Some(2.9), true, 600.0);
+        assert_eq!(on.tick_full(Some(30.0), Some(12.6), Some(2.9), true, 900.0), Change::None);
     }
 
     #[test]

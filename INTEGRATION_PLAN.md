@@ -1248,3 +1248,16 @@ added under `[power]` (backup `aetherrv.toml.pre-vbackstop-20261128`, section an
 kept); then only power-guard, espar, rixens, alerts and the panel restarted. `power.shutdown` reads the shunt's
 13.45 V with 12.0 / 11.6, no cause, no lockout; no latch file (never locked); no alerts, no failed unit, no
 warnings; nothing else restarted. `auto_shutdown` was already on, so the 11.6 V power-off is armed.
+
+**The low-cell guard** (owner: "add a low cell voltage guard too"). The owner threads (DIY Solar Forum 94562, read
+in full): on one owner's unbalanced V1, a cell reached the BMS's 2.7 V under-voltage cut-off with the pack at 11.03 V
+and his shunt reading 13–17 %, and it dropped his whole DC bus. Every battery reports its cells over Bluetooth, so:
+- `aetherrv_power::bank_min_cell`: the lowest cell of the batteries reporting (`ok`), and which battery.
+- `[power] heater_off_cell_v`: the heat lockout (in the shared tracker, so the power guard and both heater services
+  enforce it); `[power] shutdown_cell_v`: the power-off, heaters first. Held `hold_s` while not charging, whichever
+  of SoC, pack voltage and cell comes first; a cell lockout lifts only when charging (the latch records `by_cell`).
+  Off unless set.
+- `power.shutdown` adds `min_cell_v`, `min_cell_battery`, `heater_off_cell_v`, `shutdown_cell_v`; `cause` and
+  `lockout_by` can be "cell"; the alerts name the battery and the cell, the Climate banner the cell voltage.
+- Tested in the tracker, the guard and the alert rule; not on the bench (it has no battery simulator; the heater
+  services read the cells through the same `tick_state` the bench proved for the voltage).

@@ -451,3 +451,22 @@ fn the_voltage_backstop_alerts_name_the_voltage() {
     assert_eq!(ids, ["power.heat_lockout", "power.heaters_off", "power.shutdown"]);
     assert_eq!(f[1].title, "Heaters turned off: house battery at 11.9 V");
 }
+
+/// The low-cell guard (2026-11-28): the alerts name the battery and the cell.
+#[test]
+fn the_low_cell_guard_alerts_name_the_cell() {
+    let s = state(&[
+        ("power.heat_lockout", json!(true)),
+        ("power.heaters_off", json!({"t": 121, "soc": 30.0, "volts": 12.6, "min_cell_v": 2.981, "by": "cell", "done": []})),
+        (
+            "power.shutdown",
+            json!({"soc": 30.0, "source": "shunt", "charging": false, "warn_soc": 8.0, "shutdown_soc": 5.0, "warning": true,
+                   "in_s": 45, "volts": 12.5, "shutdown_v": 11.6, "min_cell_v": 2.884, "min_cell_battery": "337",
+                   "shutdown_cell_v": 2.9, "cause": "cell", "lockout_by": "cell"}),
+        ),
+    ]);
+    let f = r_power_shutdown(&s, &Ctx::default()).unwrap();
+    assert_eq!(f.iter().find(|x| x.id == "power.heaters_off").unwrap().title, "Heaters turned off: a battery cell at 2.98 V");
+    let sd = f.iter().find(|x| x.id == "power.shutdown").unwrap();
+    assert!(sd.detail.starts_with("Battery 337's lowest cell is at 2.88 V and not charging") && sd.detail.contains("at 2.90 V a cell"), "{}", sd.detail);
+}

@@ -165,6 +165,12 @@ test("heat lockout by the voltage backstop: the banner gives the voltage, not a 
   await expect(page.locator(".lockout-line").first()).toContainText("House battery 11.9 V · charge to unlock");
 });
 
+test("heat lockout by the low-cell guard: the banner gives the cell", async ({ page }) => {
+  await stubGateway(page, { state: { "power.heat_lockout": true, "power.shutdown": { soc: 30, volts: 12.6, min_cell_v: 2.981, lockout_by: "cell" } } });
+  await open(page);
+  await expect(page.locator(".lockout-line").first()).toContainText("House battery cell 2.98 V · charge to unlock");
+});
+
 test("heat lockout while the Espar heats: its heat badge stays usable and turns it off, no confirm", async ({ page }) => {
   const gw = await stubGateway(page, { state: { ...LOCKOUT, ...ESPAR_HEATING } });
   await open(page);

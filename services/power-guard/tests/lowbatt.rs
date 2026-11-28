@@ -281,3 +281,41 @@ async fn the_voltage_backstop_is_off_unless_set_and_never_acts_while_charging() 
     assert!(s3.is_true("power.heat_lockout"));
     assert_eq!(*ctl3.calls.lock().unwrap(), vec!["poweroff"]);
 }
+
+/// The low-cell guard (owner, 2026-11-28): one weak cell while the pack voltage and the SoC look fine.
+#[tokio::test]
+async fn a_weak_cell_locks_out_and_powers_off_while_the_pack_looks_fine() {
+    let s = StateStore::new();
+    let cells = |low: f64| json!([
+        {"name": "296", "ok": true, "soc": 40, "voltage": 12.9, "cells": [3.22, 3.23, 3.22, 3.23]},
+        {"name": "337", "ok": true, "soc": 41, "voltage": 12.6, "cells": [3.24, low, 3.23, 3.22]}]);
+    s.update([
+        ("victron.battery.soc", json!(30.0)),
+        ("victron.battery.current", json!(-20.0)),
+        ("victron.battery.voltage", json!(12.7)),
+        ("batteries.ble", cells(2.98)),
+    ]);
+    let ctl = Ctl::default();
+    let mut g = guard(json!({"hold_s": 120, "heater_off_v": 12.0, "shutdown_v": 11.6, "heater_off_cell_v": 3.0,
+                             "shutdown_cell_v": 2.9, "heater_wait_s": 0}));
+    run(&mut g, &s, &ctl, 0.0).await;
+    let sd = s.get("power.shutdown").unwrap();
+    assert_eq!((sd["min_cell_v"].clone(), sd["min_cell_battery"].clone()), (json!(2.98), json!("337")));
+    run(&mut g, &s, &ctl, 121.0).await;
+    assert!(s.is_true("power.heat_lockout"));
+    assert_eq!(s.get("power.shutdown").unwrap()["lockout_by"], json!("cell"));
+    // the cell sags to 2.88 V: a power-off countdown by the cell, then the power-off
+    s.set("batteries.ble", cells(2.88));
+    run(&mut g, &s, &ctl, 200.0).await;
+    let sd = s.get("power.shutdown").unwrap();
+    assert_eq!((sd["cause"].clone(), sd["warning"].clone(), sd["in_s"].clone()), (json!("cell"), json!(true), json!(120)));
+    run(&mut g, &s, &ctl, 321.0).await;
+    assert_eq!(*ctl.calls.lock().unwrap(), vec!["poweroff"]);
+    // not configured: the same weak cell does nothing
+    let ctl2 = Ctl::default();
+    let mut off = guard(json!({"hold_s": 60}));
+    for t in [0.0, 61.0, 200.0] {
+        run(&mut off, &s, &ctl2, t).await;
+    }
+    assert!(ctl2.calls.lock().unwrap().is_empty());
+}
