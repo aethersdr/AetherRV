@@ -43,7 +43,6 @@ pub fn r_power_shutdown(s_: &dyn StateView, _c: &Ctx) -> RuleResult {
     let h = s_.get("power.heaters_off");
     if truthy(h.as_ref()) {
         let h = obj(h.as_ref().unwrap())?;
-        let soc = f(Some(key(h, "soc")?), 0)?;
         let done = match key(h, "done")? {
             Value::Array(a) => a
                 .iter()
@@ -54,10 +53,11 @@ pub fn r_power_shutdown(s_: &dyn StateView, _c: &Ctx) -> RuleResult {
             other => return Err(py::type_error(&format!("can only join an iterable, not {other}"))),
         };
         let detail = if done.is_empty() { "Nothing was heating any more.".to_string() } else { done };
-        // the voltage backstop (2026-11-28): say the voltage, not a SoC that may read high
+        // the voltage backstop (2026-11-28): say the voltage, not a SoC that may read high (or be missing: the
+        // backstop matters most when no SoC is read at all)
         let at = match (h.get("by").and_then(Value::as_str), h.get("volts").and_then(Value::as_f64)) {
             (Some("voltage"), Some(v)) => format!("{v:.1} V"),
-            _ => format!("{soc}%"),
+            _ => format!("{}%", f(Some(key(h, "soc")?), 0)?),
         };
         out.push(fd("power.heaters_off", Serious, format!("Heaters turned off: house battery at {at}"), detail, "victron"));
     }

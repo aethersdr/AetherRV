@@ -269,4 +269,15 @@ async fn the_voltage_backstop_is_off_unless_set_and_never_acts_while_charging() 
     run(&mut g, &s2, &ctl, 61.0).await;
     assert_eq!(s2.get("power.shutdown").unwrap()["volts_source"], json!("batteries"));
     assert_eq!(*ctl.calls.lock().unwrap(), vec!["poweroff"]);
+    // no SoC read at all, only the shunt's voltage: the backstop still acts
+    let s3 = StateStore::new();
+    s3.update([("victron.battery.voltage", json!(11.4)), ("victron.battery.current", json!(-20.0))]);
+    let ctl3 = Ctl::default();
+    let mut g3 = guard(json!({"hold_s": 60, "heater_off_v": 12.0, "shutdown_v": 11.6, "heater_wait_s": 0}));
+    run(&mut g3, &s3, &ctl3, 0.0).await;
+    run(&mut g3, &s3, &ctl3, 61.0).await;
+    let sd = s3.get("power.shutdown").unwrap();
+    assert!(sd["soc"].is_null() && sd["cause"] == json!("voltage") && sd["lockout_by"] == json!("voltage"), "{sd}");
+    assert!(s3.is_true("power.heat_lockout"));
+    assert_eq!(*ctl3.calls.lock().unwrap(), vec!["poweroff"]);
 }

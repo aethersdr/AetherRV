@@ -441,4 +441,13 @@ fn the_voltage_backstop_alerts_name_the_voltage() {
     let sd = f.iter().find(|x| x.id == "power.shutdown").unwrap();
     assert_eq!(sd.title, "Console shutting down in 60 s");
     assert!(sd.detail.starts_with("House battery at 11.5 V and not charging, whatever its charge reads.") && sd.detail.contains("at 11.6 V"), "{}", sd.detail);
+    // no SoC read at all (the shunt and the batteries' SoC both missing): the rule still raises everything
+    s.set("power.heaters_off", json!({"t": 121, "soc": null, "volts": 11.94, "by": "voltage", "done": []}));
+    s.set("power.shutdown", json!({"soc": null, "source": null, "charging": false, "warn_soc": 8.0, "shutdown_soc": 5.0,
+        "warning": true, "in_s": 30, "volts": 11.52, "volts_source": "batteries", "shutdown_v": 11.6, "heater_off_v": 12.0,
+        "cause": "voltage", "lockout_by": "voltage"}));
+    let f = r_power_shutdown(&s, &Ctx::default()).unwrap();
+    let ids: Vec<&str> = f.iter().map(|x| x.id.as_str()).collect();
+    assert_eq!(ids, ["power.heat_lockout", "power.heaters_off", "power.shutdown"]);
+    assert_eq!(f[1].title, "Heaters turned off: house battery at 11.9 V");
 }
