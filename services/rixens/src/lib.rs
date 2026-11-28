@@ -122,7 +122,8 @@ impl Mcs7 {
             p.str("rixens_lockout_state", "/var/lib/aetherrv/rixens/lockout.json"),
         )
         .with_volts(p.opt_f64("heater_off_v"))
-        .with_cells(p.opt_f64("heater_off_cell_v"));
+        .with_cells(p.opt_f64("heater_off_cell_v"))
+        .with_cell_hold(p.opt_f64("cell_hold_s"));
         Arc::new(Mcs7 {
             http: Mcs7Http::new(&d.str("host", ""), d.f64("min_gap_s", 1.0)),
             gate,

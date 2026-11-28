@@ -1261,3 +1261,8 @@ and his shunt reading 13–17 %, and it dropped his whole DC bus. Every battery 
   `lockout_by` can be "cell"; the alerts name the battery and the cell, the Climate banner the cell voltage.
 - Tested in the tracker, the guard and the alert rule; not on the bench (it has no battery simulator; the heater
   services read the cells through the same `tick_state` the bench proved for the voltage).
+- Owner on the first proposal (3.00 / 2.90 V): "too high, we are wasting too much SoC. The delta between full and
+  empty is less than .7v. We need to be more precise". So the cell lines get their own hold, `[power] cell_hold_s`
+  (default `hold_s`): near the BMS's 2.7 ± 0.05 V cut-off a cell falls fast, and a 2-minute hold there is too long.
+  derive also publishes, and history records, `energy.battery.min_cell_v` (the lowest cell of any battery reporting),
+  so the next deep discharge gives this bank's own curve near empty beside the shunt's count, to tune the lines.

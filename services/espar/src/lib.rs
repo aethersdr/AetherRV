@@ -134,7 +134,8 @@ impl Espar {
         let p = cfg.at("power");
         let lockout = LockoutTracker::persisted(p.f64("heater_off_soc", 10.0), p.f64("hold_s", 120.0), &opts.lockout_path)
             .with_volts(p.opt_f64("heater_off_v"))
-            .with_cells(p.opt_f64("heater_off_cell_v"));
+            .with_cells(p.opt_f64("heater_off_cell_v"))
+            .with_cell_hold(p.opt_f64("cell_hold_s"));
         Ok(Arc::new(Espar {
             core: Arc::new(Mutex::new(Core { ctl, dec })),
             can,

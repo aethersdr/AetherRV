@@ -19,7 +19,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 /// The keys the charts use, in Python's order.
-pub const TRACKED: [&str; 52] = [
+pub const TRACKED: [&str; 53] = [
     "victron.battery.soc",
     "victron.battery.power",
     "victron.pv.power",
@@ -79,6 +79,8 @@ pub const TRACKED: [&str; 52] = [
     "energy.battery.shunt_since_full_s",
     "energy.battery.shunt_syncs",
     "energy.battery.count_gap_ah",
+    // the lowest cell, to set the low-cell lines from this bank's own curve near empty (owner, 2026-11-28)
+    "energy.battery.min_cell_v",
 ];
 
 /// The Espar's diagnostics (owner, 2026-11-24: to look back at what the heater did, e.g. a power dip mid-run),

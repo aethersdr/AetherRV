@@ -128,6 +128,9 @@ pub struct LockoutTracker {
     pub by_voltage: bool,
     /// The low-cell guard (V a cell), off when `None`.
     pub heater_off_cell_v: Option<f64>,
+    /// How long a cell must stay at or below its line (s): shorter than `hold_s`, as near the BMS's cut-off a cell
+    /// falls fast (`[power] cell_hold_s`, default `hold_s`).
+    pub cell_hold_s: f64,
     pub cell_low_since: Option<f64>,
     /// A cell set (or also held) the current lockout (for the alerts and the banner).
     pub by_cell: bool,
@@ -145,6 +148,7 @@ impl LockoutTracker {
             volt_low_since: None,
             by_voltage: false,
             heater_off_cell_v: None,
+            cell_hold_s: hold_s,
             cell_low_since: None,
             by_cell: false,
             path: None,
@@ -154,6 +158,14 @@ impl LockoutTracker {
     /// With the low-cell guard at `volts` a cell (`[power] heater_off_cell_v`; `None` leaves it off).
     pub fn with_cells(mut self, volts: Option<f64>) -> Self {
         self.heater_off_cell_v = volts;
+        self
+    }
+
+    /// With the low-cell hold (`[power] cell_hold_s`; `None` keeps `hold_s`).
+    pub fn with_cell_hold(mut self, secs: Option<f64>) -> Self {
+        if let Some(s) = secs {
+            self.cell_hold_s = s;
+        }
         self
     }
 
@@ -196,17 +208,17 @@ impl LockoutTracker {
         let soc_low = soc.is_some_and(|s| s <= self.heater_off_soc) && !chg;
         let volt_low = matches!((self.heater_off_v, volts), (Some(lim), Some(v)) if v <= lim) && !chg;
         let cell_low = matches!((self.heater_off_cell_v, min_cell), (Some(lim), Some(c)) if c <= lim) && !chg;
-        let held = |since: &mut Option<f64>, low: bool| {
+        let held = |since: &mut Option<f64>, low: bool, hold: f64| {
             if low {
-                now - *since.get_or_insert(now) >= self.hold_s
+                now - *since.get_or_insert(now) >= hold
             } else {
                 *since = None;
                 false
             }
         };
-        let soc_trip = held(&mut self.heat_low_since, soc_low);
-        let volt_trip = held(&mut self.volt_low_since, volt_low);
-        let cell_trip = held(&mut self.cell_low_since, cell_low);
+        let soc_trip = held(&mut self.heat_low_since, soc_low, self.hold_s);
+        let volt_trip = held(&mut self.volt_low_since, volt_low, self.hold_s);
+        let cell_trip = held(&mut self.cell_low_since, cell_low, self.cell_hold_s);
         let mut ch = Change::None;
         if self.lockout && ((volt_trip || cell_trip) && !self.by_voltage || cell_trip && !self.by_cell) {
             // a voltage or a cell now holds it too: only a charge lifts it
@@ -402,6 +414,12 @@ mod tests {
         assert_eq!(on.tick_full(Some(30.0), Some(12.6), None, false, 500.0), Change::None);
         on.tick_full(Some(30.0), Some(12.6), Some(2.9), true, 600.0);
         assert_eq!(on.tick_full(Some(30.0), Some(12.6), Some(2.9), true, 900.0), Change::None);
+        // a shorter hold for cells: 30 s at 2.88 V locks out, while the SoC / voltage lines keep their 120 s
+        let mut quick = LockoutTracker::new(10.0, 120.0).with_volts(Some(12.0)).with_cells(Some(2.9)).with_cell_hold(Some(30.0));
+        assert_eq!(quick.tick_full(Some(30.0), Some(11.9), Some(2.88), false, 0.0), Change::None);
+        assert_eq!(quick.tick_full(Some(30.0), Some(11.9), Some(2.88), false, 31.0), Change::Locked);
+        assert!(quick.by_cell, "the cell got there first");
+        assert_eq!(LockoutTracker::new(10.0, 120.0).with_cell_hold(None).cell_hold_s, 120.0, "default: hold_s");
     }
 
     #[test]

@@ -49,6 +49,9 @@ pub struct Guard {
     pub shutdown_cell_v: Option<f64>,
     pub hold_s: f64,
     pub low_since: Option<f64>,
+    /// The low-cell power-off's own hold (`cell_hold_s`, default `hold_s`) and timer.
+    pub cell_hold_s: f64,
+    pub cell_low_since: Option<f64>,
     pub done: bool,
 }
 
@@ -63,7 +66,8 @@ impl Guard {
                 None => LockoutTracker::new(heater_off, hold),
             }
             .with_volts(heater_off_v)
-            .with_cells(c.opt_f64("heater_off_cell_v")),
+            .with_cells(c.opt_f64("heater_off_cell_v"))
+            .with_cell_hold(c.opt_f64("cell_hold_s")),
             heater_wait_s: c.f64("heater_wait_s", 600.0),
             last_off: None,
             off_wait_since: None,
@@ -73,6 +77,8 @@ impl Guard {
             shutdown_cell_v: c.opt_f64("shutdown_cell_v"),
             hold_s: hold,
             low_since: None,
+            cell_hold_s: c.opt_f64("cell_hold_s").unwrap_or(hold),
+            cell_low_since: None,
             done: false,
         }
     }
@@ -158,12 +164,24 @@ impl Guard {
         let low_v = matches!((self.shutdown_v, volts), (Some(lim), Some(v)) if v <= lim) && !chg;
         let low_cell = matches!((self.shutdown_cell_v, min_cell), (Some(lim), Some(c)) if c <= lim) && !chg;
         let low = low_soc || low_v || low_cell;
-        if low {
+        // SoC and pack voltage share hold_s; a cell has its own, shorter hold (it falls fast near the BMS cut-off)
+        if low_soc || low_v {
             self.low_since.get_or_insert(now);
         } else {
             self.low_since = None;
         }
-        let left = self.low_since.map(|t| (self.hold_s - (now - t)).max(0.0));
+        if low_cell {
+            self.cell_low_since.get_or_insert(now);
+        } else {
+            self.cell_low_since = None;
+        }
+        let left = match (
+            self.low_since.map(|t| (self.hold_s - (now - t)).max(0.0)),
+            self.cell_low_since.map(|t| (self.cell_hold_s - (now - t)).max(0.0)),
+        ) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
         let warning = (soc.is_some_and(|x| x <= self.warn_soc) || low_v || low_cell) && !chg;
         let cause = if low_cell && !low_soc && !low_v {
             json!("cell")
@@ -186,6 +204,7 @@ impl Guard {
             "volts": volts, "volts_source": vsrc, "shutdown_v": self.shutdown_v, "heater_off_v": self.tracker.heater_off_v,
             "min_cell_v": min_cell, "min_cell_battery": cell.as_ref().map(|c| c.1.clone()),
             "heater_off_cell_v": self.tracker.heater_off_cell_v, "shutdown_cell_v": self.shutdown_cell_v,
+            "cell_hold_s": self.cell_hold_s,
             "cause": cause, "lockout_by": lockout_by,
         });
         out.set("power.shutdown", sd.clone());

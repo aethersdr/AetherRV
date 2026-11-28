@@ -86,6 +86,7 @@ pub const CELL_SPREAD_PACKS: usize = 4;
 /// keep the state of charge trustworthy:
 /// * `energy.battery.cell_spread_mv_1` … `_4`: each battery's cell spread (max − min, mV), to read at the end of each
 ///   Absorption (does balancing keep up at 13.9 V?);
+/// * `energy.battery.min_cell_v`: the lowest cell of any battery (with the shunt's count: the curve near empty);
 /// * `energy.battery.charge_blocked`: how many batteries' BMSs have their charge switch open (their full-charge
 ///   protection trips above 14.0 V at low current);
 /// * `energy.battery.shunt_consumed_ah`, `.shunt_since_full_s`, `.shunt_syncs`: the Lynx Shunt's own count, time since
@@ -105,6 +106,16 @@ pub fn derive_battery_log(state: &dyn StateView) -> Vec<(String, Value)> {
         })
         .collect();
     let reporting: Vec<&Value> = rows.iter().filter(|r| ok(r)).collect();
+    // the lowest cell of any battery reporting (owner, 2026-11-28: to set the low-cell lines from this bank's own
+    // curve near empty, with the shunt's count beside it)
+    let min_cell = reporting
+        .iter()
+        .filter_map(|r| r.get("cells").and_then(Value::as_array))
+        .flatten()
+        .filter_map(Value::as_f64)
+        .filter(|c| *c > 0.5)
+        .fold(None, |m: Option<f64>, c| Some(m.map_or(c, |m| m.min(c))));
+    out.push(("energy.battery.min_cell_v".into(), jof(min_cell)));
     let blocked = (!reporting.is_empty())
         .then(|| reporting.iter().filter(|r| r.get("charge_fet").and_then(Value::as_bool) == Some(false)).count());
     out.push(("energy.battery.charge_blocked".into(), json!(blocked)));

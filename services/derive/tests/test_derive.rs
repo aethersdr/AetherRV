@@ -206,6 +206,7 @@ fn the_battery_records_for_history() {
     let spreads: Vec<Value> = (1..=4).map(|i| out[&format!("energy.battery.cell_spread_mv_{i}")].clone()).collect();
     assert_eq!(spreads, vec![json!(11.0), json!(6.0), Value::Null, Value::Null]);
     assert_eq!(out["energy.battery.charge_blocked"], json!(1), "only the batteries reporting");
+    assert!(out["energy.battery.min_cell_v"].is_null(), "no cells in these rows");
     assert_eq!(out["energy.battery.shunt_consumed_ah"], json!(-3.4));
     assert_eq!((out["energy.battery.shunt_since_full_s"].clone(), out["energy.battery.shunt_syncs"].clone()), (json!(3821.0), json!(38.0)));
     // the batteries' 1390.5 Ah (three reporting) scaled to four = 1854.0, against the shunt's 1840 − 3.4 = 1836.6
@@ -214,4 +215,15 @@ fn the_battery_records_for_history() {
     let empty: std::collections::HashMap<String, Value> = aetherrv_derive::derive_battery_log(&StateStore::new()).into_iter().collect();
     assert!(["energy.battery.charge_blocked", "energy.battery.count_gap_ah", "energy.battery.shunt_syncs", "energy.battery.cell_spread_mv_1"]
         .iter().all(|k| empty[*k].is_null()), "{empty:?}");
+}
+
+#[test]
+fn the_lowest_cell_for_history() {
+    let s = StateStore::new();
+    s.update([("batteries.ble", json!([
+        {"ok": true, "cells": [3.37, 3.374, 3.38, 3.379]},
+        {"ok": false, "cells": [2.5, 2.5, 2.5, 2.5]},
+        {"ok": true, "cells": [3.368, 0.0, 3.375, 3.37]}]))]);
+    let out: std::collections::HashMap<String, Value> = aetherrv_derive::derive_battery_log(&s).into_iter().collect();
+    assert_eq!(out["energy.battery.min_cell_v"], json!(3.368), "only batteries reporting, no 0 V placeholder");
 }

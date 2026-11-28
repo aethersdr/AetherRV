@@ -319,3 +319,22 @@ async fn a_weak_cell_locks_out_and_powers_off_while_the_pack_looks_fine() {
     }
     assert!(ctl2.calls.lock().unwrap().is_empty());
 }
+
+/// The cell lines' own, shorter hold (owner, 2026-11-28: lines close to the BMS's 2.7 V cut-off).
+#[tokio::test]
+async fn the_cell_power_off_has_its_own_shorter_hold() {
+    let s = StateStore::new();
+    s.update([
+        ("victron.battery.soc", json!(20.0)),
+        ("victron.battery.current", json!(-30.0)),
+        ("victron.battery.voltage", json!(12.4)),
+        ("batteries.ble", json!([{"name": "401", "ok": true, "cells": [3.0, 2.79, 3.0, 3.01]}])),
+    ]);
+    let ctl = Ctl::default();
+    let mut g = guard(json!({"hold_s": 120, "heater_off_cell_v": 2.85, "shutdown_cell_v": 2.8, "cell_hold_s": 30, "heater_wait_s": 0}));
+    run(&mut g, &s, &ctl, 0.0).await;
+    assert_eq!(s.get("power.shutdown").unwrap()["in_s"], json!(30));
+    run(&mut g, &s, &ctl, 31.0).await;
+    assert!(s.is_true("power.heat_lockout"), "the heater line on the same 30 s hold");
+    assert_eq!(*ctl.calls.lock().unwrap(), vec!["poweroff"]);
+}
