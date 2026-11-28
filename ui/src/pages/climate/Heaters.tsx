@@ -36,13 +36,15 @@ const LOCK_KEYS = ["power.heat_lockout", "power.shutdown"];
 const LockoutLine = memo(function LockoutLine() {
   const v = useSelect(LOCK_KEYS, gt => {
     if (gt("power.heat_lockout") !== true) return null;
-    const soc = gt<{ soc?: number | null }>("power.shutdown")?.soc;
-    return { soc: soc == null ? null : Math.round(soc) };
+    const sd = gt<{ soc?: number | null; volts?: number | null; lockout_by?: string | null }>("power.shutdown");
+    // the voltage backstop (owner, 2026-11-28): say the voltage, not a charge reading that may be high
+    if (sd?.lockout_by === "voltage" && sd.volts != null) return { at: `${sd.volts.toFixed(1)} V · ` };
+    return { at: sd?.soc == null ? "low · " : `${Math.round(sd.soc)} % · ` };
   });
   if (!v) return null;
   return (
     <div className="lockout-line" role="status"><Icon name="lock" /><b>Heat locked out</b>
-      <span>{`House battery ${v.soc != null ? `${v.soc} % · ` : "low · "}charge to unlock`}</span></div>
+      <span>{`House battery ${v.at}charge to unlock`}</span></div>
   );
 });
 

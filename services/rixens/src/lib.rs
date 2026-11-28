@@ -120,7 +120,8 @@ impl Mcs7 {
             p.f64("heater_off_soc", 10.0),
             p.f64("hold_s", 120.0),
             p.str("rixens_lockout_state", "/var/lib/aetherrv/rixens/lockout.json"),
-        );
+        )
+        .with_volts(p.opt_f64("heater_off_v"));
         Arc::new(Mcs7 {
             http: Mcs7Http::new(&d.str("host", ""), d.f64("min_gap_s", 1.0)),
             gate,
@@ -339,6 +340,7 @@ fn save_fuel(p: &std::path::Path, day: &str, v: f64) {
 pub const FOLLOW: &[(&str, &str)] = &[
     ("victron", "victron.battery.soc"),
     ("victron", "victron.battery.current"),
+    ("victron", "victron.battery.voltage"),
     ("batteries-ble", "batteries.ble"),
     ("batteries-ble", "batteries.ble.current"),
     ("power-guard", "power.heat_lockout"),

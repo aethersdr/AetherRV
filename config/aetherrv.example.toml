@@ -240,3 +240,8 @@ shutdown_soc = 5.0
 hold_s = 120
 heater_off_soc = 10.0   # at/below this (held hold_s, not charging): heat locked out, heaters turned off
 heater_wait_s = 600     # before the power-off: wait for the heaters' after-runs (at most this long)
+# Voltage backstop (off unless set): the same lockout / power-off when the bank voltage (the shunt's, else the
+# batteries') stays at or below these for hold_s while not charging, whatever the SoC says (a battery's own SoC can
+# read 20+ points high). For a 12 V LiFePO4 bank:
+# heater_off_v = 12.0   # about 9 % at rest
+# shutdown_v = 11.6     # above a typical 11.2 V inverter cut-off and the BMS's own disconnect

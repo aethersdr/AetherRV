@@ -54,12 +54,32 @@ pub fn r_power_shutdown(s_: &dyn StateView, _c: &Ctx) -> RuleResult {
             other => return Err(py::type_error(&format!("can only join an iterable, not {other}"))),
         };
         let detail = if done.is_empty() { "Nothing was heating any more.".to_string() } else { done };
-        out.push(fd("power.heaters_off", Serious, format!("Heaters turned off: house battery at {soc}%"), detail, "victron"));
+        // the voltage backstop (2026-11-28): say the voltage, not a SoC that may read high
+        let at = match (h.get("by").and_then(Value::as_str), h.get("volts").and_then(Value::as_f64)) {
+            (Some("voltage"), Some(v)) => format!("{v:.1} V"),
+            _ => format!("{soc}%"),
+        };
+        out.push(fd("power.heaters_off", Serious, format!("Heaters turned off: house battery at {at}"), detail, "victron"));
     }
     let p = s_.get("power.shutdown");
     let empty = Map::new();
     let p = if truthy(p.as_ref()) { obj(p.as_ref().unwrap())? } else { &empty };
-    if !is_none(p.get("in_s")) {
+    let by_volts = p.get("cause").and_then(Value::as_str) == Some("voltage");
+    if !is_none(p.get("in_s")) && by_volts {
+        let v = |k: &str| p.get(k).and_then(Value::as_f64).map_or("?".to_string(), |x| format!("{x:.1}"));
+        out.push(fd(
+            "power.shutdown",
+            Critical,
+            format!("Console shutting down in {} s", s(Some(key(p, "in_s")?))),
+            format!(
+                "House battery at {} V and not charging, whatever its charge reads. AetherRV powers the Pi off cleanly \
+                 at {} V before the batteries cut power. Start charging to cancel.",
+                v("volts"),
+                v("shutdown_v")
+            ),
+            "victron",
+        ));
+    } else if !is_none(p.get("in_s")) {
         out.push(fd(
             "power.shutdown",
             Critical,

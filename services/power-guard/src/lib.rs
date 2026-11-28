@@ -8,12 +8,16 @@
 //! * Power-off at or below `shutdown_soc` for `hold_s` while not charging: the heaters first (OFF, then wait up to
 //!   `heater_wait_s` until both are idle, after-runs done), then the admin helper's `poweroff`. A heater whose
 //!   service is down counts as busy while waiting (its state is unknown), so the wait runs its full length.
-//! * No SoC reading at all never triggers anything.
+//! * Voltage backstop (owner, 2026-11-28; `heater_off_v` / `shutdown_v`, off unless set): the same lockout and the
+//!   same power-off when the bank voltage (`aetherrv_power::bank_volts`: the shunt's, else the batteries') has been
+//!   at or below them for `hold_s` while not charging, whichever comes first, whatever the SoC says. The van:
+//!   12.0 V (about 9 % at rest) and 11.6 V (above EPOCH's 11.2 V inverter cut-off and the BMS's 10.8 V).
+//! * No SoC or voltage reading at all never triggers anything.
 
 use aetherrv_core::command::{BoxFuture, Reply};
 use aetherrv_core::config::Cfg;
 use aetherrv_core::state::{StateExt, StateStore, StateView};
-use aetherrv_power::{LockoutTracker, bank_soc, charging};
+use aetherrv_power::{LockoutTracker, bank_soc, bank_volts, charging};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
@@ -36,6 +40,8 @@ pub struct Guard {
     pub off_wait_since: Option<f64>,
     pub warn_soc: f64,
     pub shutdown_soc: f64,
+    /// The voltage backstop for the power-off (V), off when `None`.
+    pub shutdown_v: Option<f64>,
     pub hold_s: f64,
     pub low_since: Option<f64>,
     pub done: bool,
@@ -45,16 +51,19 @@ impl Guard {
     pub fn new(c: &Cfg, latch: Option<&std::path::Path>) -> Self {
         let heater_off = c.f64("heater_off_soc", 10.0);
         let hold = c.f64("hold_s", 120.0);
+        let heater_off_v = c.opt_f64("heater_off_v");
         Guard {
             tracker: match latch {
                 Some(p) => LockoutTracker::persisted(heater_off, hold, p),
                 None => LockoutTracker::new(heater_off, hold),
-            },
+            }
+            .with_volts(heater_off_v),
             heater_wait_s: c.f64("heater_wait_s", 600.0),
             last_off: None,
             off_wait_since: None,
             warn_soc: c.f64("warn_soc", 8.0),
             shutdown_soc: c.f64("shutdown_soc", 5.0),
+            shutdown_v: c.opt_f64("shutdown_v"),
             hold_s: hold,
             low_since: None,
             done: false,
@@ -117,9 +126,10 @@ impl Guard {
     /// One poll (every 10 s). `state` receives the `power.*` keys.
     pub async fn tick(&mut self, s: &dyn StateView, out: &StateStore, ctl: &dyn Controls, now: f64) {
         let (soc, src) = bank_soc(s);
+        let (volts, vsrc) = bank_volts(s);
         let chg = charging(s);
         let before = self.tracker.lockout;
-        self.tracker.tick(soc, chg, now);
+        self.tracker.tick_v(soc, volts, chg, now);
         if before && !self.tracker.lockout {
             out.set("power.heaters_off", Value::Null);
         }
@@ -129,19 +139,25 @@ impl Guard {
         if lockout && (e || m) && self.last_off.is_none_or(|t| now - t >= 60.0) {
             self.last_off = Some(now);
             let done = Self::heaters_off(s, ctl, soc.unwrap_or(0.0)).await;
-            out.set("power.heaters_off", json!({"t": now.round() as i64, "soc": soc, "done": done}));
+            let by = if self.tracker.by_voltage { "voltage" } else { "soc" };
+            out.set("power.heaters_off", json!({"t": now.round() as i64, "soc": soc, "volts": volts, "by": by, "done": done}));
         }
-        let low = soc.is_some_and(|x| x <= self.shutdown_soc) && !chg;
+        let low_soc = soc.is_some_and(|x| x <= self.shutdown_soc) && !chg;
+        let low_v = matches!((self.shutdown_v, volts), (Some(lim), Some(v)) if v <= lim) && !chg;
+        let low = low_soc || low_v;
         if low {
             self.low_since.get_or_insert(now);
         } else {
             self.low_since = None;
         }
         let left = self.low_since.map(|t| (self.hold_s - (now - t)).max(0.0));
-        let warning = soc.is_some_and(|x| x <= self.warn_soc) && !chg;
+        let warning = (soc.is_some_and(|x| x <= self.warn_soc) || low_v) && !chg;
         let mut sd = json!({
             "soc": soc, "source": src, "charging": chg, "warn_soc": self.warn_soc, "shutdown_soc": self.shutdown_soc,
-            "warning": warning, "in_s": left.map(|l| aetherrv_core::num::round_int(l)),
+            "warning": warning, "in_s": left.map(aetherrv_core::num::round_int),
+            "volts": volts, "volts_source": vsrc, "shutdown_v": self.shutdown_v, "heater_off_v": self.tracker.heater_off_v,
+            "cause": if low_v && !low_soc { json!("voltage") } else if low { json!("soc") } else { Value::Null },
+            "lockout_by": if !lockout { Value::Null } else if self.tracker.by_voltage { json!("voltage") } else { json!("soc") },
         });
         out.set("power.shutdown", sd.clone());
         if low && left == Some(0.0) && !self.done {
@@ -160,10 +176,13 @@ impl Guard {
             }
             self.done = true;
             tracing::warn!(
-                "house battery at {:.1}% ({}) for {:.0} s and not charging: powering off cleanly",
+                "house battery at {:.1}% ({}) / {} ({}) for {:.0} s and not charging: powering off cleanly (by {})",
                 soc.unwrap_or(0.0),
                 src.unwrap_or("?"),
-                self.hold_s
+                volts.map_or("?".into(), |v| format!("{v:.2} V")),
+                vsrc.unwrap_or("?"),
+                self.hold_s,
+                if low_v && !low_soc { "voltage" } else { "SoC" }
             );
             match ctl.poweroff().await {
                 Ok(r) => tracing::warn!("poweroff requested: {r}"),
@@ -209,6 +228,7 @@ impl Controls for BusControls {
 pub const FOLLOW: &[(&str, &str)] = &[
     ("victron", "victron.battery.soc"),
     ("victron", "victron.battery.current"),
+    ("victron", "victron.battery.voltage"),
     ("batteries-ble", "batteries.ble"),
     ("batteries-ble", "batteries.ble.current"),
     // a key is one topic level, so a service's keys are followed as a whole

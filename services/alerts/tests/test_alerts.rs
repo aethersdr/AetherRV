@@ -421,3 +421,24 @@ fn test_starlink_alerts_quiet_after_requested_restart() {
     s.set("starlink.restart_requested", json!(now()));
     assert!(r_starlink(&s, &Ctx::default()).unwrap().is_empty());
 }
+
+/// The voltage backstop (2026-11-28): the alerts say the voltage, not a SoC that reads high.
+#[test]
+fn the_voltage_backstop_alerts_name_the_voltage() {
+    let s = state(&[
+        ("power.heat_lockout", json!(true)),
+        ("power.heaters_off", json!({"t": 121, "soc": 40.0, "volts": 11.94, "by": "voltage", "done": ["Espar off: ok"]})),
+        (
+            "power.shutdown",
+            json!({"soc": 40.0, "source": "shunt", "charging": false, "warn_soc": 8.0, "shutdown_soc": 5.0, "warning": true,
+                   "in_s": 60, "volts": 11.52, "volts_source": "shunt", "shutdown_v": 11.6, "heater_off_v": 12.0,
+                   "cause": "voltage", "lockout_by": "voltage"}),
+        ),
+    ]);
+    let f = r_power_shutdown(&s, &Ctx::default()).unwrap();
+    let off = f.iter().find(|x| x.id == "power.heaters_off").unwrap();
+    assert_eq!(off.title, "Heaters turned off: house battery at 11.9 V");
+    let sd = f.iter().find(|x| x.id == "power.shutdown").unwrap();
+    assert_eq!(sd.title, "Console shutting down in 60 s");
+    assert!(sd.detail.starts_with("House battery at 11.5 V and not charging, whatever its charge reads.") && sd.detail.contains("at 11.6 V"), "{}", sd.detail);
+}

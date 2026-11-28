@@ -159,6 +159,12 @@ test("heat lockout: banners, the right buttons locked, turning off still works, 
   await expect.poll(() => brief(gw.sent)).toEqual([["rixens", "furnace", false]]);
 });
 
+test("heat lockout by the voltage backstop: the banner gives the voltage, not a charge that reads high", async ({ page }) => {
+  await stubGateway(page, { state: { "power.heat_lockout": true, "power.shutdown": { soc: 40, volts: 11.94, lockout_by: "voltage" } } });
+  await open(page);
+  await expect(page.locator(".lockout-line").first()).toContainText("House battery 11.9 V · charge to unlock");
+});
+
 test("heat lockout while the Espar heats: its heat badge stays usable and turns it off, no confirm", async ({ page }) => {
   const gw = await stubGateway(page, { state: { ...LOCKOUT, ...ESPAR_HEATING } });
   await open(page);

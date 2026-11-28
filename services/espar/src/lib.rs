@@ -132,7 +132,8 @@ impl Espar {
         ctl.t.blind_off_s = dev.f64("blind_off_s", 600.0);
         let dec = Decoder::new(DEVICE, dev.f64("diag_interval_s", 5.0), dev.bool("diag_scan", false));
         let p = cfg.at("power");
-        let lockout = LockoutTracker::persisted(p.f64("heater_off_soc", 10.0), p.f64("hold_s", 120.0), &opts.lockout_path);
+        let lockout = LockoutTracker::persisted(p.f64("heater_off_soc", 10.0), p.f64("hold_s", 120.0), &opts.lockout_path)
+            .with_volts(p.opt_f64("heater_off_v"));
         Ok(Arc::new(Espar {
             core: Arc::new(Mutex::new(Core { ctl, dec })),
             can,
@@ -450,6 +451,7 @@ pub const FOLLOW: &[(&str, &str)] = &[
     (VICTRON, "victron.connected"),
     (VICTRON, "victron.battery.soc"),
     (VICTRON, "victron.battery.current"),
+    (VICTRON, "victron.battery.voltage"),
     (BATTERIES, "batteries.ble"),
     (BATTERIES, "batteries.ble.current"),
     (POWER_GUARD, "power.heat_lockout"),

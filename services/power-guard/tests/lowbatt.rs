@@ -205,3 +205,68 @@ async fn a_heater_service_that_is_down_counts_as_busy() {
     assert_eq!(*ctl.calls.lock().unwrap(), vec!["poweroff"], "after heater_wait_s it powers off anyway");
     let _ = s.keys();
 }
+
+/// The voltage backstop (owner, 2026-11-28): the SoC says 40 % (the shunt high, as before the 11-27 charge) while the
+/// bank sits at 11.5 V: heat locks out at 12.0 V and the Pi powers off at 11.6 V, heaters first, as for a low SoC.
+#[tokio::test]
+async fn the_voltage_backstop_locks_out_and_powers_off_whatever_the_soc_says() {
+    let s = StateStore::new();
+    s.update([
+        ("victron.battery.soc", json!(40.0)),
+        ("victron.battery.current", json!(-30.0)),
+        ("victron.battery.voltage", json!(11.9)),
+        ("climate.espar.ctl.active", json!(true)),
+        ("climate.espar.ctl.mode", json!("heat")),
+    ]);
+    let ctl = Ctl::default();
+    let mut g = guard(json!({"heater_off_soc": 10, "shutdown_soc": 5, "hold_s": 120, "heater_off_v": 12.0, "shutdown_v": 11.6, "heater_wait_s": 0}));
+    run(&mut g, &s, &ctl, 0.0).await;
+    let sd = s.get("power.shutdown").unwrap();
+    assert_eq!((sd["volts"].clone(), sd["volts_source"].clone(), sd["shutdown_v"].clone()), (json!(11.9), json!("shunt"), json!(11.6)));
+    assert_eq!((sd["warning"].clone(), sd["cause"].clone()), (json!(false), Value::Null), "11.9 V: above the power-off line");
+    run(&mut g, &s, &ctl, 121.0).await;
+    assert!(s.is_true("power.heat_lockout"), "12.0 V line held for hold_s");
+    assert_eq!(ctl.log.lock().unwrap()[0].0, "espar");
+    // the load stops and the voltage bounces back; the SoC still says 40 %: the lockout stays (only a charge lifts it)
+    s.update([("victron.battery.voltage", json!(13.0)), ("victron.battery.current", json!(-2.0)), ("climate.espar.ctl.mode", json!("off"))]);
+    run(&mut g, &s, &ctl, 200.0).await;
+    assert!(s.is_true("power.heat_lockout"));
+    // down to 11.5 V: a power-off countdown, by voltage, with the warning up
+    s.update([("victron.battery.voltage", json!(11.5)), ("victron.battery.current", json!(-25.0))]);
+    run(&mut g, &s, &ctl, 300.0).await;
+    let sd = s.get("power.shutdown").unwrap();
+    assert_eq!((sd["warning"].clone(), sd["cause"].clone(), sd["in_s"].clone()), (json!(true), json!("voltage"), json!(120)));
+    run(&mut g, &s, &ctl, 421.0).await;
+    assert_eq!(*ctl.calls.lock().unwrap(), vec!["poweroff"]);
+}
+
+#[tokio::test]
+async fn the_voltage_backstop_is_off_unless_set_and_never_acts_while_charging() {
+    let s = StateStore::new();
+    s.update([("victron.battery.soc", json!(40.0)), ("victron.battery.current", json!(-30.0)), ("victron.battery.voltage", json!(11.0))]);
+    let ctl = Ctl::default();
+    let mut off = guard(json!({"hold_s": 60}));
+    for t in [0.0, 61.0, 200.0] {
+        run(&mut off, &s, &ctl, t).await;
+    }
+    assert!(ctl.calls.lock().unwrap().is_empty() && s.is_false("power.heat_lockout"));
+    assert!(s.get("power.shutdown").unwrap()["shutdown_v"].is_null());
+    // set, but charging (an alternator into a tired bank): nothing
+    s.set("victron.battery.current", json!(40.0));
+    let mut on = guard(json!({"hold_s": 60, "heater_off_v": 12.0, "shutdown_v": 11.6}));
+    for t in [0.0, 61.0, 200.0] {
+        run(&mut on, &s, &ctl, t).await;
+    }
+    assert!(ctl.calls.lock().unwrap().is_empty() && s.is_false("power.heat_lockout"));
+    // the shunt gone: the batteries' own voltage is the backstop
+    let s2 = StateStore::new();
+    s2.update([
+        ("batteries.ble", json!([{"ok": true, "soc": 30, "voltage": 11.5}, {"ok": true, "soc": 32, "voltage": 11.55}])),
+        ("batteries.ble.current", json!(-20.0)),
+    ]);
+    let mut g = guard(json!({"hold_s": 60, "heater_off_v": 12.0, "shutdown_v": 11.6, "heater_wait_s": 0}));
+    run(&mut g, &s2, &ctl, 0.0).await;
+    run(&mut g, &s2, &ctl, 61.0).await;
+    assert_eq!(s2.get("power.shutdown").unwrap()["volts_source"], json!("batteries"));
+    assert_eq!(*ctl.calls.lock().unwrap(), vec!["poweroff"]);
+}

@@ -1210,3 +1210,23 @@ reads high whatever the charge voltage: the shunt is the SoC to trust, and three
 A correction to §58: the shunt's TimeSinceLastFullCharge read 07:55:50 as its "last full charge", the moment it left
 100 % when the charger went to Float. That is either a sync or simply its clamp at 100 % ending; its sync counter
 (38 now) is recorded from here, and the next full charge shows which.
+
+On the van (owner yes), heaters idle: 54c96d9 installed, then only victron, derive, history and alerts restarted.
+The monitor fields came through (capacity 1840, last full charge 07:55, 38 automatic syncs); cell spreads 10 / 6 /
+4 / 15 mV, no battery with charging off, the count gap +17.4 Ah (mostly by construction: at full each battery counts
+to about 464.5 Ah against the shunt's 460, so its day-to-day change is the measure). No failed unit, no warnings.
+
+**The voltage backstop** (owner: "12.0 V heaters / 11.6 V Pi"). Last night's numbers showed both SoC sources can
+read high (the shunt about 12 points, the batteries' own about 26), and the shunt's own history shows the bank once
+went down to 9.76 V (1821 Ah drawn). So the low-battery actions also watch the bank voltage (`aetherrv_power::
+bank_volts`: the shunt's while fresh, else the batteries' mean):
+- `[power] heater_off_v` (12.0 V, about 9 % at rest): the heat lockout, in the shared tracker, so the power guard
+  and both heater services enforce it (they now follow `victron.battery.voltage`). Held `hold_s` (2 min) while not
+  charging; whichever of SoC and voltage comes first. A lockout the voltage set (or later also held) lifts only when
+  charging, since the voltage bounces back as soon as a load stops; the latch file records why (`by_voltage`).
+- `[power] shutdown_v` (11.6 V, above EPOCH's 11.2 V inverter cut-off and the BMS's 10.8 V): the power-off, heaters
+  first, exactly as for a low SoC.
+- Off unless set. With a 150 A load (about 0.6 V of sag at the bank's ~4 mΩ, from the step at Float) it trips
+  earlier, near 15 %, if the load lasts the 2 minutes.
+- `power.shutdown` adds `volts`, `volts_source`, `shutdown_v`, `heater_off_v`, `cause` and `lockout_by`; the alerts
+  and the Climate page's lockout banner give the voltage when it was the voltage.
