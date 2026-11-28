@@ -16,6 +16,9 @@
 //!   lowest cell of any battery reporting over Bluetooth (`aetherrv_power::bank_min_cell`): a weak cell trips its
 //!   BMS (2.7 V on the EPOCH B12460A) while the pack voltage and the SoC still look fine.
 //! * No SoC, voltage or cell reading at all never triggers anything.
+//! * `poweroff_dry_run` (the owner's burndown test, 2026-11-28; off unless set): the whole power-off sequence runs
+//!   (heaters off, the wait for their after-runs) but instead of powering off it logs "DRY RUN: would power off now"
+//!   and sets `would_power_off_t` in `power.shutdown`; it re-arms once the bank is no longer low.
 
 use aetherrv_core::command::{BoxFuture, Reply};
 use aetherrv_core::config::Cfg;
@@ -53,6 +56,10 @@ pub struct Guard {
     pub cell_hold_s: f64,
     pub cell_low_since: Option<f64>,
     pub done: bool,
+    /// The burndown test: run the power-off sequence but don't power off (`poweroff_dry_run`).
+    pub dry_run: bool,
+    /// When the dry run would have powered off (cleared once no longer low).
+    pub would_power_off_t: Option<f64>,
 }
 
 impl Guard {
@@ -80,6 +87,8 @@ impl Guard {
             cell_hold_s: c.opt_f64("cell_hold_s").unwrap_or(hold),
             cell_low_since: None,
             done: false,
+            dry_run: c.bool("poweroff_dry_run", false),
+            would_power_off_t: None,
         }
     }
 
@@ -175,6 +184,12 @@ impl Guard {
         } else {
             self.cell_low_since = None;
         }
+        if !low {
+            // re-arm (matters for the dry run; a real power-off ends this process)
+            self.done = false;
+            self.off_wait_since = None;
+            self.would_power_off_t = None;
+        }
         let left = match (
             self.low_since.map(|t| (self.hold_s - (now - t)).max(0.0)),
             self.cell_low_since.map(|t| (self.cell_hold_s - (now - t)).max(0.0)),
@@ -206,6 +221,7 @@ impl Guard {
             "heater_off_cell_v": self.tracker.heater_off_cell_v, "shutdown_cell_v": self.shutdown_cell_v,
             "cell_hold_s": self.cell_hold_s,
             "cause": cause, "lockout_by": lockout_by,
+            "dry_run": self.dry_run, "would_power_off_t": self.would_power_off_t,
         });
         out.set("power.shutdown", sd.clone());
         if low && left == Some(0.0) && !self.done {
@@ -224,8 +240,9 @@ impl Guard {
             }
             self.done = true;
             tracing::warn!(
-                "house battery at {:.1}% ({}) / {} ({}), lowest cell {} for {:.0} s and not charging: powering off cleanly \
-                 (by {})",
+                "{}house battery at {:.1}% ({}) / {} ({}), lowest cell {} for {:.0} s and not charging: powering off \
+                 cleanly (by {})",
+                if self.dry_run { "[DRY RUN] " } else { "" },
                 soc.unwrap_or(0.0),
                 src.unwrap_or("?"),
                 volts.map_or("?".into(), |v| format!("{v:.2} V")),
@@ -234,6 +251,13 @@ impl Guard {
                 self.hold_s,
                 sd_cause(low_soc, low_v, low_cell)
             );
+            if self.dry_run {
+                self.would_power_off_t = Some(now);
+                sd["would_power_off_t"] = json!(now);
+                out.set("power.shutdown", sd);
+                tracing::warn!("DRY RUN (poweroff_dry_run): would power off now; the Pi stays up");
+                return;
+            }
             match ctl.poweroff().await {
                 Ok(r) => tracing::warn!("poweroff requested: {r}"),
                 Err(e) => {

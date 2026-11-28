@@ -1,0 +1,255 @@
+#!/usr/bin/env python3
+"""Battery burndown test: analysis (owner, 2026-11-28; docs/private/burndown-test-plan.md, Phase 8).
+
+Reads the recorder's samples.csv + events.jsonl (tools/burndown_rec.py) and prints a Markdown summary:
+capacity from full to each line (Ah by the shunt current, Wh) against the data sheet, where the production lines
+would have fired, the knee of the lowest cell, the bank's resistance at the probes, the shunt's and the batteries'
+SoC error, the batteries' current against the shunt's, current sharing, the cutoff timeline and the recharge.
+Also writes curve.csv (one row a minute) next to the samples. Standard library only.
+
+    python3 tools/burndown_analyse.py <dir with samples.csv and events.jsonl> [--capacity-at power_off|heat]
+"""
+
+import argparse
+import csv
+import json
+import os
+import sys
+
+DATASHEET_AH = 460.0  # per battery, @0.2C after a CC/CV 14.6 V charge to 0.02C
+DATASHEET_WH = 5888.0
+NB = 4
+
+
+def f(v):
+    try:
+        return float(v) if v not in ("", None, "None") else None
+    except ValueError:
+        return None
+
+
+def load(d):
+    with open(os.path.join(d, "samples.csv")) as fh:
+        rows = list(csv.DictReader(fh))
+    for r in rows:
+        for k, v in r.items():
+            if k not in ("min_cell_batt", "mcs7_state", "mcs7_electric", "mcs7_sources", "notif", "sd_cause", "sd_lockout_by") \
+                    and not k.endswith("_name"):
+                r[k] = f(v) if v not in ("True", "False") else (v == "True")
+    ev = []
+    p = os.path.join(d, "events.jsonl")
+    if os.path.exists(p):
+        with open(p) as fh:
+            ev = [json.loads(line) for line in fh if line.strip()]
+    return rows, ev
+
+
+def integrate(rows, key, t0, t1, sign=-1.0):
+    """∫ sign·key dt (h) between t0 and t1 (trapezoid, gaps > 60 s skipped)."""
+    tot = 0.0
+    prev = None
+    for r in rows:
+        t, v = r["t"], r.get(key)
+        if t is None or v is None or t < t0 or t > t1:
+            prev = None if t is not None and t > t1 else prev
+            continue
+        if prev is not None and t - prev[0] <= 60:
+            tot += sign * (v + prev[1]) / 2 * (t - prev[0]) / 3600.0
+        prev = (t, v)
+    return tot
+
+
+def first(rows, cond, t0=None):
+    for r in rows:
+        if (t0 is None or r["t"] >= t0) and cond(r):
+            return r
+    return None
+
+
+def held(rows, cond, hold_s, t0):
+    """The first row at which cond has held for hold_s (as the guard's lines)."""
+    since = None
+    for r in rows:
+        if r["t"] < t0:
+            continue
+        if cond(r):
+            since = r["t"] if since is None else since
+            if r["t"] - since >= hold_s:
+                return r
+        else:
+            since = None
+    return None
+
+
+def mean(xs):
+    xs = [x for x in xs if x is not None]
+    return sum(xs) / len(xs) if xs else None
+
+
+def window(rows, t0, t1, key):
+    return mean([r.get(key) for r in rows if t0 <= r["t"] <= t1])
+
+
+def fmt(x, nd=1, unit=""):
+    return "—" if x is None else f"{x:.{nd}f}{unit}"
+
+
+def analyse(d, capacity_at="power_off"):
+    rows, ev = load(d)
+    out = []
+    p = out.append
+    start = first(rows, lambda r: r.get("vebus_mode") == 2 and (r.get("bank_a") or 0) < -50)
+    if not start:
+        return "No discharge found (MultiPlus in Inverter Only with more than 50 A out).", rows
+    t0 = start["t"]
+    end_dis = first(rows, lambda r: r.get("vebus_mode") != 2, t0)
+    t_end = end_dis["t"] if end_dis else rows[-1]["t"]
+    ah = lambda t: integrate(rows, "bank_a", t0, t)  # noqa: E731
+    wh = lambda t: integrate(rows, "bank_w", t0, t)  # noqa: E731
+    kinds = {}
+    for e in ev:
+        kinds.setdefault(e.get("kind"), []).append(e)
+    p(f"# Burndown test: {os.path.basename(os.path.abspath(d))}\n")
+    p(f"Discharge from t={t0:.0f} for {(t_end - t0) / 3600:.2f} h; start: shunt {fmt(start.get('shunt_soc'))} %, "
+      f"batteries {fmt(start.get('bms_soc_min'), 0)}–{fmt(start.get('bms_soc_max'), 0)} %, bank {fmt(start.get('bank_v'), 2)} V, "
+      f"lowest cell {fmt(start.get('min_cell_v'), 3)} V.\n")
+    for k in ("ABORT", "GATE", "LOWBATT_FINDING"):
+        for e in kinds.get(k, []):
+            p(f"- **{k}** at {(e['t'] - t0) / 3600:.2f} h: {e.get('why') or e.get('notes')}")
+    # the lines
+    heat = first(rows, lambda r: r.get("heat_lockout") is True, t0)
+    poff = first(rows, lambda r: r.get("sd_cause") == "cell" and r.get("sd_in_s") == 0, t0)
+    lines = [
+        ("heat lockout (fired, lockout_by " + str(heat.get("sd_lockout_by") if heat else "—") + ")", heat),
+        ("power-off line (fired, cell)", poff),
+        ("would have fired: shunt SoC ≤ 10 % (heat)", first(rows, lambda r: (r.get("shunt_soc") or 101) <= 10, t0)),
+        ("would have fired: shunt SoC ≤ 5 % (Pi)", first(rows, lambda r: (r.get("shunt_soc") or 101) <= 5, t0)),
+        ("would have fired: bank ≤ 12.0 V for 120 s (heat)", held(rows, lambda r: (r.get("bank_v") or 99) <= 12.0, 120, t0)),
+        ("would have fired: bank ≤ 11.6 V for 120 s (Pi)", held(rows, lambda r: (r.get("bank_v") or 99) <= 11.6, 120, t0)),
+    ]
+    p("\n## Capacity to each line (Ah by the shunt current, Wh)\n")
+    p("| Line | After | Ah out | Wh out | Bank V | Lowest cell | Shunt SoC | Batteries' SoC |")
+    p("|---|---|---|---|---|---|---|---|")
+    for name, r in lines:
+        if r is None:
+            p(f"| {name} | not reached | | | | | | |")
+            continue
+        p(f"| {name} | {(r['t'] - t0) / 3600:.2f} h | {ah(r['t']):.1f} | {wh(r['t']):.0f} | {fmt(r.get('bank_v'), 2)} | "
+          f"{fmt(r.get('min_cell_v'), 3)} ({r.get('min_cell_batt')}) | {fmt(r.get('shunt_soc'))} | "
+          f"{fmt(r.get('bms_soc_min'), 0)}–{fmt(r.get('bms_soc_max'), 0)} |")
+    cap_row = poff if capacity_at == "power_off" and poff else (heat or poff)
+    cap = ah(cap_row["t"]) if cap_row else ah(t_end)
+    capw = wh(cap_row["t"]) if cap_row else wh(t_end)
+    n = len([1 for i in range(NB) if start.get(f"b{i + 1}_ok")]) or NB
+    p(f"\nMeasured to the {'power-off' if cap_row is poff else 'heat'} line: **{cap:.1f} Ah / {capw:.0f} Wh** for {n} batteries "
+      f"= {cap / n:.1f} Ah / {capw / n:.0f} Wh each, against the data sheet's {DATASHEET_AH:.0f} Ah / {DATASHEET_WH:.0f} Wh "
+      f"({100 * cap / (n * DATASHEET_AH):.1f} % / {100 * capw / (n * DATASHEET_WH):.1f} %). The data sheet rates it at 0.2C after a "
+      f"14.6 V charge to the end-of-discharge voltage; this was ≈{abs(window(rows, t0, t0 + 3600, 'bank_a') or 0) / (n * DATASHEET_AH):.3f}C "
+      "after a 13.9 V charge, to a 2.80 V lowest cell.")
+    # the knee
+    p("\n## The lowest cell under load: Ah out when it first reached …\n")
+    p("| Lowest cell ≤ | Ah out | Ah before the measured end | Bank V | Battery |")
+    p("|---|---|---|---|---|")
+    for v in (3.20, 3.10, 3.00, 2.95, 2.90, 2.85, 2.80):
+        r = first(rows, lambda r, v=v: (r.get("min_cell_v") or 9) <= v, t0)
+        if r:
+            a = ah(r["t"])
+            p(f"| {v:.2f} V | {a:.1f} | {cap - a:.1f} | {fmt(r.get('bank_v'), 2)} | {r.get('min_cell_batt')} |")
+        else:
+            p(f"| {v:.2f} V | not reached | | | |")
+    # resistance at the probes and the cutoff
+    p("\n## Bank resistance at the load steps (ΔV/ΔI)\n")
+    steps = [e for e in ev if e.get("kind") in ("PROBE_OFF", "PROBE_ON")]
+    if heat:
+        steps.append({"t": heat["t"], "kind": "HEAT_LOCKOUT"})
+    for e in steps:
+        t = e["t"]
+        v0, i0 = window(rows, t - 12, t - 2, "bank_v"), window(rows, t - 12, t - 2, "bank_a")
+        v1, i1 = window(rows, t + 20, t + 40, "bank_v"), window(rows, t + 20, t + 40, "bank_a")
+        if None in (v0, i0, v1, i1) or abs(i1 - i0) < 20:
+            p(f"- {e['kind']} at {(t - t0) / 3600:.2f} h: not enough data")
+            continue
+        p(f"- {e['kind']} at {(t - t0) / 3600:.2f} h ({ah(t):.0f} Ah out): {i0:.1f} → {i1:.1f} A, {v0:.3f} → {v1:.3f} V: "
+          f"**{1000 * abs((v1 - v0) / (i1 - i0)):.2f} mΩ**")
+    # SoC accuracy and the batteries' current
+    p("\n## SoC against the truth (1 − Ah out / measured capacity)\n")
+    p("| Ah out | Truth | Shunt | Error | Batteries (min–max) | Error (mean) |")
+    p("|---|---|---|---|---|---|")
+    for frac in (0.1, 0.25, 0.5, 0.75, 0.9, 0.95):
+        r = first(rows, lambda r, fr=frac: ah(r["t"]) >= fr * cap, t0) if cap else None
+        if not r:
+            continue
+        truth = 100 * (1 - ah(r["t"]) / cap)
+        bm = mean([r.get("bms_soc_min"), r.get("bms_soc_max")])
+        p(f"| {ah(r['t']):.0f} | {truth:.1f} % | {fmt(r.get('shunt_soc'))} % | {fmt((r.get('shunt_soc') or 0) - truth)} | "
+          f"{fmt(r.get('bms_soc_min'), 0)}–{fmt(r.get('bms_soc_max'), 0)} % | {fmt(bm - truth if bm is not None else None)} |")
+    hi = [r for r in rows if t0 <= r["t"] <= t_end and (r.get("bank_a") or 0) < -80]
+    if hi:
+        bsum = mean([sum(r.get(f"b{i + 1}_a") or 0 for i in range(NB)) for r in hi])
+        bank = mean([r.get("bank_a") for r in hi])
+        p(f"\nAt high current (bank {bank:.1f} A) the batteries' own currents sum to {bsum:.1f} A ({100 * bsum / bank:.1f} % of the shunt).")
+        shares = [mean([r.get(f"b{i + 1}_a") for r in hi]) for i in range(NB)]
+        names = [start.get(f"b{i + 1}_name") for i in range(NB)]
+        p("Current sharing: " + ", ".join(f"{nm} {fmt(sh)} A" for nm, sh in zip(names, shares)) + ".")
+    bms_out = (start.get("bms_left_ah") or 0) - ((cap_row or rows[-1]).get("bms_left_ah") or 0)
+    p(f"The batteries' own Ah left fell {bms_out:.1f} Ah over the same span ({100 * bms_out / cap:.1f} % of the shunt's count)." if cap else "")
+    # the cutoff timeline
+    p("\n## Cutoff timeline\n")
+    for e in ev:
+        if e.get("t", 0) < t0 - 60:
+            continue
+        k = e.get("kind")
+        if k == "change" and e.get("what") in ("heat_lockout", "heaters_off", "sd_cause", "sd_counting", "sd_would_t",
+                                                "mcs7_electric", "vebus_mode", "vebus_state", "notifications"):
+            p(f"- +{(e['t'] - t0) / 3600:.3f} h {e['what']}: {e.get('from')} → {e.get('to')}")
+        elif k in ("action", "ABORT", "GATE", "RECHARGE", "LOWBATT_FINDING", "PROBE_OFF", "PROBE_ON"):
+            p(f"- +{(e['t'] - t0) / 3600:.3f} h {k} {json.dumps({x: e[x] for x in e if x not in ('t', 'kind')}, default=str)[:200]}")
+    # the recharge
+    chg0 = first(rows, lambda r: (r.get("bank_a") or 0) > 5, t_end)
+    if chg0:
+        fl = first(rows, lambda r: r.get("vebus_state") == 5, chg0["t"])
+        ab = first(rows, lambda r: r.get("vebus_state") == 4, chg0["t"])
+        tf = fl["t"] if fl else rows[-1]["t"]
+        ah_in = integrate(rows, "bank_a", chg0["t"], tf, sign=1.0)
+        ah_out_total = ah(chg0["t"])
+        p("\n## Recharge\n")
+        p(f"From +{(chg0['t'] - t0) / 3600:.2f} h: Absorption after {fmt((ab['t'] - chg0['t']) / 3600 if ab else None, 2)} h, "
+          f"Float after {fmt((tf - chg0['t']) / 3600 if fl else None, 2)} h{'' if fl else ' (not reached in the record)'}; "
+          f"{ah_in:.1f} Ah in against {ah_out_total:.1f} Ah out (charge efficiency {100 * ah_out_total / ah_in:.1f} %)." if ah_in else "")
+        if fl:
+            syncs0, syncs1 = start.get("shunt_syncs"), (first(rows, lambda r: True, tf + 600) or fl).get("shunt_syncs")
+            p(f"Shunt automatic syncs {fmt(syncs0, 0)} → {fmt(syncs1, 0)}; cell spreads at the end of Absorption: "
+              + ", ".join(f"{fl.get(f'b{i + 1}_name')} {fmt(spread(fl, i), 0)} mV" for i in range(NB)) + ".")
+    # curve.csv
+    with open(os.path.join(d, "curve.csv"), "w", newline="") as fh:
+        w = csv.writer(fh)
+        w.writerow(["t_h", "ah_out", "bank_v", "bank_a", "min_cell_v", "mean_cell_v", "shunt_soc", "bms_soc_min", "bms_soc_max"])
+        nxt = t0
+        for r in rows:
+            if r["t"] < nxt:
+                continue
+            nxt = r["t"] + 60
+            cells = [r.get(f"b{i + 1}_c{j + 1}") for i in range(NB) for j in range(4)]
+            w.writerow([round((r["t"] - t0) / 3600, 4), round(ah(r["t"]), 2), r.get("bank_v"), r.get("bank_a"), r.get("min_cell_v"),
+                        round(mean(cells), 4) if mean(cells) else None, r.get("shunt_soc"), r.get("bms_soc_min"), r.get("bms_soc_max")])
+    return "\n".join(out), rows
+
+
+def spread(r, i):
+    c = [r.get(f"b{i + 1}_c{j + 1}") for j in range(4)]
+    c = [x for x in c if x is not None]
+    return 1000 * (max(c) - min(c)) if c else None
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("dir")
+    ap.add_argument("--capacity-at", choices=("power_off", "heat"), default="power_off")
+    a = ap.parse_args()
+    text, _ = analyse(a.dir, a.capacity_at)
+    print(text)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

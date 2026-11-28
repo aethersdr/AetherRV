@@ -338,3 +338,49 @@ async fn the_cell_power_off_has_its_own_shorter_hold() {
     assert!(s.is_true("power.heat_lockout"), "the heater line on the same 30 s hold");
     assert_eq!(*ctl.calls.lock().unwrap(), vec!["poweroff"]);
 }
+
+/// The burndown test (owner, 2026-11-28): the -1 % SoC lines never fire, even at 0 %; the dry run runs the power-off
+/// sequence (heaters off first) but never powers off, and re-arms once the bank isn't low.
+#[tokio::test]
+async fn the_burndown_test_lines_and_the_power_off_dry_run() {
+    let s = StateStore::new();
+    s.update([
+        ("victron.battery.soc", json!(0.0)),
+        ("victron.battery.current", json!(-130.0)),
+        ("victron.battery.voltage", json!(12.3)),
+        ("batteries.ble", json!([{"name": "296", "ok": true, "cells": [3.05, 3.06, 3.05, 3.04]}])),
+        ("climate.rixens.live", json!(true)),
+        ("climate.rixens.state", json!("standby")),
+        ("climate.rixens.electric", json!("active")),
+        ("climate.rixens.sources", json!(["electric"])),
+    ]);
+    let ctl = Ctl::default();
+    let cfg = json!({"heater_off_soc": -1, "shutdown_soc": -1, "hold_s": 120, "heater_off_cell_v": 2.85, "shutdown_cell_v": 2.8,
+                     "cell_hold_s": 30, "heater_wait_s": 0, "poweroff_dry_run": true});
+    let mut g = guard(cfg);
+    for t in [0.0, 130.0, 300.0] {
+        run(&mut g, &s, &ctl, t).await;
+    }
+    assert!(s.is_false("power.heat_lockout") && ctl.log.lock().unwrap().is_empty(), "0 % shunt SoC: the -1 % lines don't fire");
+    assert_eq!(s.get("power.shutdown").unwrap()["dry_run"], json!(true));
+    // the weakest cell reaches 2.85 V: heat locked out, the electric element turned off by the guard
+    s.set("batteries.ble", json!([{"name": "296", "ok": true, "cells": [2.95, 2.84, 2.96, 2.95]}]));
+    run(&mut g, &s, &ctl, 400.0).await;
+    run(&mut g, &s, &ctl, 431.0).await;
+    assert!(s.is_true("power.heat_lockout"));
+    assert_eq!(*ctl.log.lock().unwrap(), vec![("mcs7".to_string(), "electric".to_string(), json!(false), "auto:low-battery".to_string())]);
+    // 2.80 V for the cell hold: the power-off sequence runs, but no power-off
+    s.update([("batteries.ble", json!([{"name": "296", "ok": true, "cells": [2.9, 2.79, 2.9, 2.9]}])),
+              ("climate.rixens.electric", json!("off")), ("climate.rixens.sources", json!([]))]);
+    run(&mut g, &s, &ctl, 500.0).await;
+    run(&mut g, &s, &ctl, 531.0).await;
+    let sd = s.get("power.shutdown").unwrap();
+    assert_eq!((sd["cause"].clone(), sd["in_s"].clone(), sd["would_power_off_t"].clone()), (json!("cell"), json!(0), json!(531.0)));
+    assert!(ctl.calls.lock().unwrap().is_empty(), "never powers off in the dry run");
+    run(&mut g, &s, &ctl, 560.0).await;
+    assert!(ctl.calls.lock().unwrap().is_empty());
+    // charging: re-armed, no would-power-off
+    s.set("victron.battery.current", json!(60.0));
+    run(&mut g, &s, &ctl, 600.0).await;
+    assert!(s.get("power.shutdown").unwrap()["would_power_off_t"].is_null() && !g.done);
+}

@@ -1,0 +1,15 @@
+# The battery burndown test's recorder + interlock (docs/private/burndown-test-plan.md). TEMPORARY: installed to
+# /etc/systemd/system for the test only and removed after it. %i = the test's date (its data directory).
+[Unit]
+Description=AetherRV burndown test recorder + interlock (%i)
+After=aetherrv-gateway.service
+
+[Service]
+User=aetherrv
+Group=aetherrv
+ExecStart=/usr/bin/python3 -I /opt/aetherrv-rs/src/tools/burndown_rec.py --out /var/lib/aetherrv/burndown/%i
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

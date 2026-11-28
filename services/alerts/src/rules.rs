@@ -66,6 +66,8 @@ pub fn r_power_shutdown(s_: &dyn StateView, _c: &Ctx) -> RuleResult {
     let p = s_.get("power.shutdown");
     let empty = Map::new();
     let p = if truthy(p.as_ref()) { obj(p.as_ref().unwrap())? } else { &empty };
+    // the burndown test's dry run (2026-11-28): the power-off is suppressed, say so
+    let test = if truthy(p.get("dry_run")) { " (test: power-off suppressed)" } else { "" };
     let by_volts = p.get("cause").and_then(Value::as_str) == Some("voltage");
     let by_cell = p.get("cause").and_then(Value::as_str) == Some("cell");
     if !is_none(p.get("in_s")) && by_cell {
@@ -73,7 +75,7 @@ pub fn r_power_shutdown(s_: &dyn StateView, _c: &Ctx) -> RuleResult {
         out.push(fd(
             "power.shutdown",
             Critical,
-            format!("Console shutting down in {} s", s(Some(key(p, "in_s")?))),
+            format!("Console shutting down in {} s{test}", s(Some(key(p, "in_s")?))),
             format!(
                 "Battery {}'s lowest cell is at {} V and not charging, whatever the pack voltage and charge read. AetherRV \
                  powers the Pi off cleanly at {} V a cell before that battery's BMS cuts power. Start charging to cancel.",
@@ -88,7 +90,7 @@ pub fn r_power_shutdown(s_: &dyn StateView, _c: &Ctx) -> RuleResult {
         out.push(fd(
             "power.shutdown",
             Critical,
-            format!("Console shutting down in {} s", s(Some(key(p, "in_s")?))),
+            format!("Console shutting down in {} s{test}", s(Some(key(p, "in_s")?))),
             format!(
                 "House battery at {} V and not charging, whatever its charge reads. AetherRV powers the Pi off cleanly \
                  at {} V before the batteries cut power. Start charging to cancel.",
@@ -101,7 +103,7 @@ pub fn r_power_shutdown(s_: &dyn StateView, _c: &Ctx) -> RuleResult {
         out.push(fd(
             "power.shutdown",
             Critical,
-            format!("Console shutting down in {} s", s(Some(key(p, "in_s")?))),
+            format!("Console shutting down in {} s{test}", s(Some(key(p, "in_s")?))),
             format!(
                 "House battery at {}% and not charging. AetherRV powers the Pi off cleanly at {}% before the BMS cuts \
                  power. Start charging to cancel.",

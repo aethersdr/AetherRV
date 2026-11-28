@@ -1274,3 +1274,30 @@ and his shunt reading 13–17 %, and it dropped his whole DC bus. Every battery 
   history were not restarted, so `energy.battery.min_cell_v` isn't recorded until they are.
 - Then (owner: "Restart derive and history"), heaters idle: only derive and history restarted;
   `energy.battery.min_cell_v` 3.369 V and recorded from the first minute. No failed unit, no warnings.
+
+## 60. The battery burndown test (2026-11-28, owner)
+
+Owner: discharge the full bank under a real load down to AetherRV's cutoff, let the cutoff logic act, recharge to
+full, then use the record to compare the bank with the data sheet and reprogram the Lynx Shunt and AetherRV's lines.
+The load is the MCS7's 1.5 kW electric element through the MultiPlus in Inverter Only, the MPPT off. During the test
+the cells decide (SoC lines -1 %, pack lines off, cell lines 2.85 / 2.80 V, 30 s) and the power-off is a dry run.
+
+Built for it (Phase 0):
+- Power guard `[power] poweroff_dry_run` (off unless set): the whole power-off sequence (heaters off first, the wait
+  for their after-runs) but no power-off; `power.shutdown` gains `dry_run` and `would_power_off_t`; it re-arms once
+  the bank isn't low. The shutdown alert says "(test: power-off suppressed)". Tested with the test lines: the -1 %
+  SoC lines never fire at a 0 % shunt; at 2.85 V the guard turns the MCS7 `electric` source off itself; at 2.80 V the
+  dry run runs and never powers off.
+- `tools/burndown_rec.py` (stdlib Python, on the van as user aetherrv via the temporary unit
+  `tools/burndown-rec@.service`, Restart=always): every 2 s a row of `/api/state` (bank, shunt, each battery's
+  cells, temperatures and switches, MultiPlus, MPPT, MCS7, the guard's state, the Cerbo's notifications) to
+  `samples.csv`, changes to `events.jsonl`; and its own interlock through aetherrv-ctl while the test runs: abort
+  (element off, MultiPlus On, MPPT On) on a cell <= 2.80 V with the element on, a battery >= 45 °C or MOS >= 65 °C,
+  a BMS problem code, an open discharge switch, a battery silent > 120 s near the bottom, a MultiPlus overload /
+  temperature alarm or fault, the inverter stopping for 20 s with no low-battery alarm, Victron lost > 60 s, cabin
+  >= 35 °C; the MultiPlus's own low-battery alarm is a finding (element off only); a descent gate (> 30 mV/min below
+  3.00 V: element off, finish at base load); resistance probes (element off 120 s at 75/50/25/10 %); auto-recharge
+  when the 2.80 V line trips. Its flags persist across restarts. 11 tests.
+- `tools/burndown_analyse.py`: capacity to each line (and where the production lines would have fired) against
+  the data sheet, the knee, the resistance at each load step, the SoC error of the shunt and the batteries, BMS vs
+  shunt current, current sharing, the cutoff timeline, the recharge; `curve.csv`. Tested on a simulated burndown.

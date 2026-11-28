@@ -470,3 +470,19 @@ fn the_low_cell_guard_alerts_name_the_cell() {
     let sd = f.iter().find(|x| x.id == "power.shutdown").unwrap();
     assert!(sd.detail.starts_with("Battery 337's lowest cell is at 2.88 V and not charging") && sd.detail.contains("at 2.90 V a cell"), "{}", sd.detail);
 }
+
+/// The burndown test's dry run (2026-11-28): the shutdown alert says the power-off is suppressed.
+#[test]
+fn the_dry_run_says_so() {
+    let s = state(&[
+        ("power.heat_lockout", json!(true)),
+        (
+            "power.shutdown",
+            json!({"soc": 0.0, "source": "shunt", "charging": false, "warn_soc": 8.0, "shutdown_soc": -1.0, "warning": true,
+                   "in_s": 0, "min_cell_v": 2.79, "min_cell_battery": "296", "shutdown_cell_v": 2.8, "cause": "cell",
+                   "lockout_by": "cell", "dry_run": true, "would_power_off_t": 531.0}),
+        ),
+    ]);
+    let f = r_power_shutdown(&s, &Ctx::default()).unwrap();
+    assert_eq!(f.iter().find(|x| x.id == "power.shutdown").unwrap().title, "Console shutting down in 0 s (test: power-off suppressed)");
+}
