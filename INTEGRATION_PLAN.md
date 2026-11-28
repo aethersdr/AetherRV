@@ -1306,3 +1306,15 @@ Built for it (Phase 0):
   on 22 s later (confirmed), abort: `electric` false, `inverter_mode` 3, `mppt_mode` 1, each confirmed by the Cerbo
   simulator; 111 columns every 2 s. (A first run with Victron control off showed the recorder stays passive when the
   MultiPlus isn't in Inverter Only, as designed.)
+
+## 61. The Starlink on a relay (2026-11-28, owner)
+
+The §47 plan, done by the owner: a Bosch 0 986 332 030 mini relay (12 V, 4-pin, normally open, 40 A, a resistor
+across the coil) now switches the Starlink's 12–48 V boost converter, its feed fused directly from the 12 V battery
+bus (30 → 87). Only the coil (85/86) is on the CLMD16: channel 8 (the owner moved it from 15; a 12 A channel is
+plenty for ≈ 0.2 A), driven by Discrete I/O 8 and Virtual Switch 8. AetherRV's Starlink switch now reads channel 8
+(`rating_a = 12`; it still presses VS 8; owner yes, the N2K service restarted alone, the burndown's pre-test config
+backup edited the same way so its restore keeps it). The tile shows on at 0.2 A (the coil). On start-up the N2K
+service released VS 8 (held on), its normal stuck-press guard; channel 8 stayed on. The dish booted once with the
+install (58 s outage); an hour's watch of the dish follows for the old cut-out (the channel dropping to ~2 V and
+staying off).
