@@ -1177,3 +1177,13 @@ Built (owner: "Say Float, no time"):
   over the next charge.
 - The Energy header reads FLOAT (or STORAGE) with the plug icon, the volts and amps, and no time.
 
+
+The shunt (owner: "1.0 % + Peukert 1.01"; two Cerbo writes, each read back): tail current 0.5 → 1.0 % (18.4 A, above
+the MultiPlus's ~11.5 A end of Absorption), Peukert 1.05 → 1.01 (Victron's lithium value); capacity, charged voltage
+(13.70 V), detection time and charge efficiency unchanged, SoC 99.9 % before and after. The Energy figures stay on
+the batteries' own Ah for now (owner: switch to the shunt "after the next charge"): first check, from history, that
+the shunt reaches 100 % at the real end and that its count kept pace with its current.
+
+On the van (owner yes), heaters idle: 70fef15 installed, then only derive, history and the panel restarted. In Float
+at +2.7 A: no time to go; `energy.battery.shunt_consumed_ah` −2.0; both new history keys sampled within the first
+minute. No failed unit, no warnings; nothing else restarted.
