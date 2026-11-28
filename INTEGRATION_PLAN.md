@@ -1242,3 +1242,9 @@ bank_volts`: the shunt's while fresh, else the batteries' mean):
   all three latch files `by_voltage: true`; with the power guard STOPPED, the Espar refused heat and the MCS7 refused
   the furnace on their own trackers ("Heat is locked out: the house battery is too low. Charge first."), fan still
   allowed. The bench config was restored and the latches removed afterwards.
+
+On the van (owner: "Deploy it"), heaters idle: 821dbdb installed; `heater_off_v = 12.0` and `shutdown_v = 11.6`
+added under `[power]` (backup `aetherrv.toml.pre-vbackstop-20261128`, section and parse checked, root:root 644
+kept); then only power-guard, espar, rixens, alerts and the panel restarted. `power.shutdown` reads the shunt's
+13.45 V with 12.0 / 11.6, no cause, no lockout; no latch file (never locked); no alerts, no failed unit, no
+warnings; nothing else restarted. `auto_shutdown` was already on, so the 11.6 V power-off is armed.
