@@ -2,8 +2,8 @@
 //!
 //! * energy (`src/aetherrv/energy.py`, every 1 s): `energy.alternator.power`, `energy.alternator.source`,
 //!   `energy.dc.load` (the logic is `proto_n2k::energy::derive`), `energy.dc.load_a`, the time to go
-//!   `energy.battery.to_go_s` / `.to_go_dir` ([`togo`]), and the Lynx Shunt's own Ah count
-//!   `energy.battery.shunt_consumed_ah` (for history).
+//!   `energy.battery.to_go_s` / `.to_go_dir` ([`togo`]), and the battery records for history
+//!   ([`derive_battery_log`]).
 //! * the cabin average (`aetherrv_core::climate`, every 2 s), only with `[climate] cabin_source = "average"`:
 //!   `climate.cabin.temp`, `.humidity`, `.source`, `.front_temp` (front Ruuvi), `.rear_ruuvi_temp` (rear Ruuvi),
 //!   `.rear_temp` (the MCS7's sensor by the bed).
@@ -75,19 +75,59 @@ pub fn derive_to_go(state: &dyn StateView, avg: &mut togo::Avg, now: f64) -> Vec
         ("energy.battery.to_full_ah".into(), jof(ah.map(|x| aetherrv_core::num::round(x.1, 1)))),
         ("energy.battery.soc_min".into(), jof(socs.map(|x| x.0))),
         ("energy.battery.soc_max".into(), jof(socs.map(|x| x.1))),
-        // the Lynx Shunt's own count (Ah below its 100 %, negative), recorded to compare its count with the batteries'
-        // and with its current over a whole charge (owner, 2026-11-28)
-        ("energy.battery.shunt_consumed_ah".into(), jof(shunt_consumed(state.get("victron.batteries")))),
     ]
 }
 
-/// ConsumedAmphours of the first battery monitor (the Lynx Shunt, `kind` "monitor") in `victron.batteries`.
-pub fn shunt_consumed(batteries: Option<Value>) -> Option<f64> {
+/// How many batteries' cell spreads are published (`energy.battery.cell_spread_mv_1` …), in config order: the
+/// EPOCH B12460A allows at most 4 in parallel.
+pub const CELL_SPREAD_PACKS: usize = 4;
+
+/// The battery records history keeps (owner, 2026-11-28), to settle whether a 13.9 V charge cap and the Lynx Shunt
+/// keep the state of charge trustworthy:
+/// * `energy.battery.cell_spread_mv_1` … `_4`: each battery's cell spread (max − min, mV), to read at the end of each
+///   Absorption (does balancing keep up at 13.9 V?);
+/// * `energy.battery.charge_blocked`: how many batteries' BMSs have their charge switch open (their full-charge
+///   protection trips above 14.0 V at low current);
+/// * `energy.battery.shunt_consumed_ah`, `.shunt_since_full_s`, `.shunt_syncs`: the Lynx Shunt's own count, time since
+///   its last full charge and its automatic-sync counter (how often it really reaches full);
+/// * `energy.battery.count_gap_ah`: the batteries' own Ah left minus the shunt's (capacity + consumed): how far their
+///   count strays (they can't see small currents), day by day.
+pub fn derive_battery_log(state: &dyn StateView) -> Vec<(String, Value)> {
+    let rows = match state.get("batteries.ble") {
+        Some(Value::Array(r)) => r,
+        _ => vec![],
+    };
+    let ok = |r: &Value| r.get("ok").and_then(Value::as_bool) == Some(true);
+    let mut out: Vec<(String, Value)> = (0..CELL_SPREAD_PACKS)
+        .map(|i| {
+            let mv = rows.get(i).filter(|r| ok(r)).and_then(|r| r.get("cell_delta_mv")).and_then(Value::as_f64);
+            (format!("energy.battery.cell_spread_mv_{}", i + 1), jof(mv))
+        })
+        .collect();
+    let reporting: Vec<&Value> = rows.iter().filter(|r| ok(r)).collect();
+    let blocked = (!reporting.is_empty())
+        .then(|| reporting.iter().filter(|r| r.get("charge_fet").and_then(Value::as_bool) == Some(false)).count());
+    out.push(("energy.battery.charge_blocked".into(), json!(blocked)));
+    let monitor = state.get("victron.batteries");
+    let field = |f: &str| shunt_field(monitor.as_ref(), f);
+    let consumed = field("ConsumedAmphours").map(|c| aetherrv_core::num::round(c, 1));
+    out.push(("energy.battery.shunt_consumed_ah".into(), jof(consumed)));
+    out.push(("energy.battery.shunt_since_full_s".into(), jof(field("History/TimeSinceLastFullCharge"))));
+    out.push(("energy.battery.shunt_syncs".into(), jof(field("History/AutomaticSyncs"))));
+    let gap = match (togo::bank_ah(&rows), field("Settings/Battery/Capacity"), consumed) {
+        (Some((left, _)), Some(cap), Some(c)) if cap > 0.0 => Some(aetherrv_core::num::round(left - (cap + c), 1)),
+        _ => None,
+    };
+    out.push(("energy.battery.count_gap_ah".into(), jof(gap)));
+    out
+}
+
+/// A field of the first battery monitor (the Lynx Shunt, `kind` "monitor") in `victron.batteries`.
+pub fn shunt_field(batteries: Option<&Value>, field: &str) -> Option<f64> {
     let Some(Value::Array(list)) = batteries else { return None };
     list.iter()
         .filter(|b| b.get("kind").and_then(Value::as_str) == Some("monitor"))
-        .find_map(|b| b.get("ConsumedAmphours").and_then(Value::as_f64))
-        .map(|c| aetherrv_core::num::round(c, 1))
+        .find_map(|b| b.get(field).and_then(Value::as_f64))
 }
 
 /// Cabin temperature as the mean of the fresh sensors out of the front Ruuvi, the rear Ruuvi (when configured) and
@@ -173,6 +213,7 @@ pub async fn run(cfg: Cfg, opts: Options) -> anyhow::Result<()> {
             loop {
                 let mut out = derive_energy(&*view);
                 out.extend(derive_to_go(&*view, &mut avg, aetherrv_core::clock::boottime_s()));
+                out.extend(derive_battery_log(&*view));
                 st.update(out);
                 tokio::time::sleep(opts.energy_period).await;
             }

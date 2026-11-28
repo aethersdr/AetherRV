@@ -248,6 +248,13 @@ fn test_epoch_alerts_and_bms_count_downgrade() {
             ("epoch.354.silent".into(), "warning".into()),
         ])
     );
+    // the charge cut-off says what usually causes it on these batteries (2026-11-28)
+    let found = r_epoch(&s, &Ctx::default()).unwrap();
+    let chg = found.iter().find(|f| f.id == "epoch.337.charge_fet").unwrap();
+    assert!(chg.detail.contains("full-charge protection") && chg.detail.contains("13.9 V"), "{}", chg.detail);
+    let dis = "The battery's BMS has opened its discharging MOSFET.";
+    s.set("batteries.ble", json!([{"name": "296", "ok": true, "problem_code": 0, "charge_fet": true, "discharge_fet": false}]));
+    assert_eq!(r_epoch(&s, &Ctx::default()).unwrap()[0].detail, dis, "discharging unchanged");
     s.set("victron.batteries", json!([{"kind": "bms", "instance": 512, "System/NrOfModulesOnline": 1}]));
     s.set("batteries.ble.reporting", json!(4)); // read over Bluetooth: the BMS-Can count is no fault
     let c4 = Ctx::with_cfg(AlertCfg { bms_expected_modules: 4.0, ..AlertCfg::default() });

@@ -178,14 +178,40 @@ fn no_time_to_go_while_the_multiplus_holds_the_bank_and_the_shunts_count_recorde
     let out: std::collections::HashMap<String, Value> = aetherrv_derive::derive_to_go(&s, &mut avg, 100.0).into_iter().collect();
     assert_eq!((out["energy.battery.to_go_s"].clone(), out["energy.battery.to_go_dir"].clone()), (Value::Null, Value::Null));
     assert_eq!(out["energy.battery.left_ah"], json!(1855.4), "the charge figures are still published");
-    assert_eq!(out["energy.battery.shunt_consumed_ah"], json!(-3.4));
     // Storage too; inverting (shore gone) counts down again, from the same running average
     s.update([("victron.vebus.state", json!(6))]);
     assert_eq!(aetherrv_derive::derive_to_go(&s, &mut avg, 130.0)[0].1, Value::Null);
     s.update([("victron.vebus.state", json!(9))]);
     let out: std::collections::HashMap<String, Value> = aetherrv_derive::derive_to_go(&s, &mut avg, 160.0).into_iter().collect();
     assert_eq!(out["energy.battery.to_go_dir"], json!("empty"));
-    // no monitor, or no Victron at all: unknown
-    assert_eq!(aetherrv_derive::shunt_consumed(Some(json!([{"kind": "bms", "ConsumedAmphours": 1.0}]))), None);
-    assert_eq!(aetherrv_derive::shunt_consumed(None), None);
+}
+
+#[test]
+fn the_battery_records_for_history() {
+    // the van on 11-28 in Float: four batteries, one out of balance and one with its charge switch open
+    let s = StateStore::new();
+    s.update([
+        ("batteries.ble", json!([
+            {"ok": true, "remaining_ah": 461.8, "soc": 100, "cell_delta_mv": 11, "charge_fet": true},
+            {"ok": true, "remaining_ah": 462.3, "soc": 100, "cell_delta_mv": 6, "charge_fet": false},
+            {"ok": false, "remaining_ah": null, "soc": null, "cell_delta_mv": 1, "charge_fet": true},
+            {"ok": true, "remaining_ah": 466.4, "soc": 100, "cell_delta_mv": null, "charge_fet": true}])),
+        ("victron.batteries", json!([
+            {"kind": "monitor", "ConsumedAmphours": -3.4000000953674316, "Settings/Battery/Capacity": 1840,
+             "History/TimeSinceLastFullCharge": 3821, "History/AutomaticSyncs": 38},
+            {"kind": "bms", "ConsumedAmphours": null, "Capacity": 460}])),
+    ]);
+    let out: std::collections::HashMap<String, Value> = aetherrv_derive::derive_battery_log(&s).into_iter().collect();
+    // each battery in config order; one not reporting, or with no cell read yet, is unknown
+    let spreads: Vec<Value> = (1..=4).map(|i| out[&format!("energy.battery.cell_spread_mv_{i}")].clone()).collect();
+    assert_eq!(spreads, vec![json!(11.0), json!(6.0), Value::Null, Value::Null]);
+    assert_eq!(out["energy.battery.charge_blocked"], json!(1), "only the batteries reporting");
+    assert_eq!(out["energy.battery.shunt_consumed_ah"], json!(-3.4));
+    assert_eq!((out["energy.battery.shunt_since_full_s"].clone(), out["energy.battery.shunt_syncs"].clone()), (json!(3821.0), json!(38.0)));
+    // the batteries' 1390.5 Ah (three reporting) scaled to four = 1854.0, against the shunt's 1840 − 3.4 = 1836.6
+    assert_eq!(out["energy.battery.count_gap_ah"], json!(17.4));
+    // no shunt, no batteries: unknown, not zero
+    let empty: std::collections::HashMap<String, Value> = aetherrv_derive::derive_battery_log(&StateStore::new()).into_iter().collect();
+    assert!(["energy.battery.charge_blocked", "energy.battery.count_gap_ah", "energy.battery.shunt_syncs", "energy.battery.cell_spread_mv_1"]
+        .iter().all(|k| empty[*k].is_null()), "{empty:?}");
 }

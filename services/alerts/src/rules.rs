@@ -309,13 +309,23 @@ pub fn r_epoch(s_: &dyn StateView, c: &Ctx) -> RuleResult {
                 "epoch",
             ));
         }
-        for (fet, what) in [("charge_fet", "charging"), ("discharge_fet", "discharging")] {
+        for (fet, what, why) in [
+            // the EPOCH 460 Ah's "full charge protection" (EPOCH FAQ; owner, 2026-11-28): above 14.0 V with under
+            // about 3.6 A for 10 s it stops charging, so a charger set over 14.0 V trips it at the end of every charge
+            (
+                "charge_fet",
+                "charging",
+                " Usually its full-charge protection: above 14.0 V at low current it stops charging, so check that \
+                 every charger (shore, solar, alternator) stays at or below 13.9 V. A cold or over-voltage cell does it too.",
+            ),
+            ("discharge_fet", "discharging", ""),
+        ] {
             if is_false(b.get(fet)) {
                 out.push(fd(
                     format!("{k}.{fet}"),
                     Serious,
                     format!("{nm}: {what} switched off by its BMS"),
-                    format!("The battery's BMS has opened its {what} MOSFET."),
+                    format!("The battery's BMS has opened its {what} MOSFET.{why}"),
                     "epoch",
                 ));
             }

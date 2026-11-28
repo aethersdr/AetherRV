@@ -1187,3 +1187,26 @@ the shunt reaches 100 % at the real end and that its count kept pace with its cu
 On the van (owner yes), heaters idle: 70fef15 installed, then only derive, history and the panel restarted. In Float
 at +2.7 A: no time to go; `energy.battery.shunt_consumed_ah` −2.0; both new history keys sampled within the first
 minute. No failed unit, no warnings; nothing else restarted.
+
+## 59. Recording whether 13.9 V and the shunt keep the SoC honest (2026-11-28, owner)
+
+Owner: "I set the 13.9V because I want to be gentle on the batteries … I don't want to get caught off with the SoC
+being significantly off". A sourced research round (EPOCH's FAQ and manuals, Panbo's tests, owner threads) found:
+the B12460A's BMS stops charging above 14.0 V once the current is under about 3.5–3.6 A for 10 s ("full charge
+protection"), and EPOCH's later guidance for this model is 13.8–13.9 V maximum, 13.4–13.5 V float, so the 13.9 V cap
+is EPOCH's own setting (the MultiPlus ends Absorption at about 2.9 A per battery, under that trigger). At 13.9 V the
+capacity cost is negligible in Panbo's test. The batteries' own count can't see under about 1.4 A per battery, so it
+reads high whatever the charge voltage: the shunt is the SoC to trust, and three numbers settle the rest.
+- The Victron service keeps three more fields of a battery monitor in `victron.batteries`: `Settings/Battery/Capacity`,
+  `History/TimeSinceLastFullCharge`, `History/AutomaticSyncs`.
+- derive publishes, and history records: `energy.battery.cell_spread_mv_1` … `_4` (each battery's cell spread, in
+  config order, to read at the end of each Absorption: does balancing keep up at 13.9 V?),
+  `energy.battery.charge_blocked` (batteries with their charge switch open), `energy.battery.shunt_since_full_s` and
+  `.shunt_syncs` (how often the shunt really syncs), and `energy.battery.count_gap_ah` (the batteries' own Ah left
+  minus the shunt's capacity + consumed: how fast their count strays, day by day).
+- The existing alert "Battery N: charging switched off by its BMS" now says why that usually happens on these
+  batteries (full-charge protection above 14.0 V) and to keep every charger at or below 13.9 V.
+
+A correction to §58: the shunt's TimeSinceLastFullCharge read 07:55:50 as its "last full charge", the moment it left
+100 % when the charger went to Float. That is either a sync or simply its clamp at 100 % ending; its sync counter
+(38 now) is recorded from here, and the next full charge shows which.

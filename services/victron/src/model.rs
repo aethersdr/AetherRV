@@ -81,6 +81,11 @@ pub const BATT_FIELDS: &[&str] = &[
     "Info/MaxChargeVoltage",
     "Info/MaxDischargeCurrent",
     "Info/BatteryLowVoltage",
+    // a battery monitor's (the Lynx Shunt's) capacity setting and its sync record (owner, 2026-11-28: to see how often
+    // it reaches a real full and how far the batteries' own count strays from it; derive lifts them for history)
+    "Settings/Battery/Capacity",
+    "History/TimeSinceLastFullCharge",
+    "History/AutomaticSyncs",
 ];
 
 /// The current on the panel side of the solar charger, which the Cerbo doesn't publish: its PV power (`Yield/Power`)

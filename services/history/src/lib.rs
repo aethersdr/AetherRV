@@ -19,7 +19,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 /// The keys the charts use, in Python's order.
-pub const TRACKED: [&str; 44] = [
+pub const TRACKED: [&str; 52] = [
     "victron.battery.soc",
     "victron.battery.power",
     "victron.pv.power",
@@ -68,6 +68,17 @@ pub const TRACKED: [&str; 44] = [
     // 2026-11-28): the Lynx Shunt's own count and the batteries' summed current, to compare all three over a charge
     "energy.battery.shunt_consumed_ah",
     "batteries.ble.current",
+    // whether a 13.9 V cap and the shunt keep the state of charge trustworthy (owner, 2026-11-28): each battery's cell
+    // spread (read at the end of Absorption), batteries with charging switched off, the shunt's sync record, and how
+    // far the batteries' own count strays from the shunt's
+    "energy.battery.cell_spread_mv_1",
+    "energy.battery.cell_spread_mv_2",
+    "energy.battery.cell_spread_mv_3",
+    "energy.battery.cell_spread_mv_4",
+    "energy.battery.charge_blocked",
+    "energy.battery.shunt_since_full_s",
+    "energy.battery.shunt_syncs",
+    "energy.battery.count_gap_ah",
 ];
 
 /// The Espar's diagnostics (owner, 2026-11-24: to look back at what the heater did, e.g. a power dip mid-run),

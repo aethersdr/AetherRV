@@ -114,6 +114,11 @@ fn test_battery_collection_and_kind() {
         ("battery/0/ProductName", json!("Lynx Shunt 1000A VE.Can")),
         ("battery/0/Soc", json!(85.8)),
         ("battery/0/Some/Other/Path", json!(5)),
+        // the shunt's capacity and sync record, for derive's battery records (2026-11-28)
+        ("battery/0/Settings/Battery/Capacity", json!(1840)),
+        ("battery/0/History/TimeSinceLastFullCharge", json!(3821)),
+        ("battery/0/History/AutomaticSyncs", json!(38)),
+        ("battery/0/History/DeepestDischarge", json!(-1821.3)),
     ] {
         a.on_battery(path, v);
     }
@@ -124,6 +129,9 @@ fn test_battery_collection_and_kind() {
     assert_eq!(bl["0"]["kind"], "monitor");
     assert_eq!(bl["0"]["Soc"], json!(85.8));
     assert!(bl["0"].get("Some/Other/Path").is_none());
+    assert_eq!((bl["0"]["Settings/Battery/Capacity"].clone(), bl["0"]["History/AutomaticSyncs"].clone()), (json!(1840), json!(38)));
+    assert_eq!(bl["0"]["History/TimeSinceLastFullCharge"], json!(3821));
+    assert!(bl["0"].get("History/DeepestDischarge").is_none(), "only the whitelisted history");
     // sorted by numeric instance, like Python's sorted(..., key=int)
     let order: Vec<String> = a.batteries().iter().map(|b| b["instance"].as_str().unwrap().to_string()).collect();
     assert_eq!(order, ["0", "512"]);
