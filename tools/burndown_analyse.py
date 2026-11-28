@@ -94,7 +94,22 @@ def fmt(x, nd=1, unit=""):
     return "—" if x is None else f"{x:.{nd}f}{unit}"
 
 
-def coolant_section(rows, t0, t_end, history=None):
+def fan_section(fanlog, ta):
+    """The MCS7's cabin fan (fan_running, auto %), from the watcher's per-minute log: AetherRV keeps no history of it."""
+    with open(fanlog) as fh:
+        rows = [r for r in csv.DictReader(fh)]
+    on = [r for r in rows if r.get("fan_running") == "true"]
+    if not rows:
+        return "Cabin fan: no log."
+    first_t = float(rows[0]["t"])
+    txt = f"Cabin fan (the watcher's log, from +{(first_t - ta) / 60:.0f} min, one reading a minute): running in {len(on)} of {len(rows)}"
+    if on:
+        pct = [float(r["fan_auto_pct"]) for r in on if r.get("fan_auto_pct") not in ("", None)]
+        txt += f", auto {min(pct):.0f}–{max(pct):.0f} %" if pct else ""
+    return txt + "."
+
+
+def coolant_section(rows, t0, t_end, history=None, fanlog=None):
     """How fast the electric element heats the MCS7's coolant: time to each 5 °C, the rate, the peak, the element's
     duty cycle (it stops when the MCS7 stops calling for heat), the cabin; the fan from AetherRV's history if given."""
     out = ["## MCS7 coolant heat-up on the electric element\n"]
@@ -127,13 +142,16 @@ def coolant_section(rows, t0, t_end, history=None):
         out.append(f"The element was active {100 * n_on / len(act):.0f} % of the discharge ({flips} changes)"
                    + (f"; first off at +{(first_off['t'] - ta) / 60:.1f} min ({first_off.get('mcs7_electric')}, coolant "
                       f"{fmt(first_off.get('mcs7_coolant'))} °C, cabin {fmt(first_off.get('cabin_c'))} °C)." if first_off else "."))
+    if fanlog and os.path.exists(fanlog):
+        out.append(fan_section(fanlog, ta))
     if history and os.path.exists(history):
         import sqlite3
         con = sqlite3.connect(f"file:{history}?mode=ro", uri=True)
         q = lambda k: con.execute("select t, v from samples where key = ? and t between ? and ? order by t", (k, ta, t_end)).fetchall()  # noqa: E731
-        fan = q("climate.rixens.fan_rpm")
-        fan_on = next((t for t, v in fan if v > 0), None)
-        out.append(f"Fan (history, 30 s): first running at +{(fan_on - ta) / 60:.1f} min." if fan_on else "Fan (history, 30 s): never ran.")
+        # climate.rixens.fan_rpm is the diesel BURNER's blower (status.xml burnermotor), not the cabin fan
+        burner = q("climate.rixens.fan_rpm")
+        if any(v > 0 for _, v in burner):
+            out.append("The burner's blower ran during the test (climate.rixens.fan_rpm > 0): the furnace was not only electric.")
         for k in ("climate.rixens.inlet_c", "climate.rixens.outlet_c"):
             v = q(k)
             if v:
@@ -141,7 +159,7 @@ def coolant_section(rows, t0, t_end, history=None):
     return "\n".join(out)
 
 
-def analyse(d, capacity_at="power_off", history=None):
+def analyse(d, capacity_at="power_off", history=None, fanlog=None):
     rows, ev = load(d)
     out = []
     p = out.append
@@ -252,7 +270,7 @@ def analyse(d, capacity_at="power_off", history=None):
         elif k in ("action", "ABORT", "GATE", "RECHARGE", "LOWBATT_FINDING", "PROBE_OFF", "PROBE_ON"):
             p(f"- +{(e['t'] - t0) / 3600:.3f} h {k} {json.dumps({x: e[x] for x in e if x not in ('t', 'kind')}, default=str)[:200]}")
     # the MCS7's coolant heat-up on the electric element (owner, 2026-11-28: "keep track of how long it's taking")
-    p("\n" + coolant_section(rows, t0, t_end, history))
+    p("\n" + coolant_section(rows, t0, t_end, history, fanlog))
     # the recharge
     chg0 = first(rows, lambda r: (r.get("bank_a") or 0) > 5, t_end)
     if chg0:
@@ -294,9 +312,10 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("dir")
     ap.add_argument("--capacity-at", choices=("power_off", "heat"), default="power_off")
-    ap.add_argument("--history", help="a copy of AetherRV's history.sqlite3 (the MCS7 fan, inlet and outlet)")
+    ap.add_argument("--history", help="a copy of AetherRV's history.sqlite3 (the MCS7 inlet and outlet; the burner's blower)")
+    ap.add_argument("--fanlog", help="the watcher's per-minute MCS7 log (the cabin fan, which history doesn't keep)")
     a = ap.parse_args()
-    text, _ = analyse(a.dir, a.capacity_at, a.history)
+    text, _ = analyse(a.dir, a.capacity_at, a.history, a.fanlog)
     print(text)
     return 0
 
