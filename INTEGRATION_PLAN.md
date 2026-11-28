@@ -1230,3 +1230,15 @@ bank_volts`: the shunt's while fresh, else the batteries' mean):
   earlier, near 15 %, if the load lasts the 2 minutes.
 - `power.shutdown` adds `volts`, `volts_source`, `shutdown_v`, `heater_off_v`, `cause` and `lockout_by`; the alerts
   and the Climate page's lockout banner give the voltage when it was the voltage.
+- The van's loads, from 8 days of history (11-20 to 11-28): the largest discharge held 2 minutes was 525 W (about
+  40 A), the largest single sample 848 W, never 1 kW for 2 minutes. At those currents the 12.0 V line trips close to
+  the resting voltage. The bank's resistance is not measured (the ~4 mΩ above came from the step at Float, when the
+  charger also changed its setpoint, so it is not a real measurement): a 200 A load held 2+ minutes could trip it at
+  a much higher charge, holding heat off until the next charge (any 10 s reading above +1 A lifts it).
+- A fix before deploying: the heaters-off alert formatted the SoC before choosing the voltage text, so with no SoC
+  read at all the rule failed (and with it the lockout and shutdown alerts); now it doesn't need one (tested, 821dbdb).
+- Bench (821dbdb, simulators, `heater_off_v` 14.0 V above the simulator's 13.28 V, `shutdown_v` unset so the bench
+  can't power off; the simulator's SoC 85.8 %): locked out 123 s after the start (hold 120 s), `lockout_by` "voltage",
+  all three latch files `by_voltage: true`; with the power guard STOPPED, the Espar refused heat and the MCS7 refused
+  the furnace on their own trackers ("Heat is locked out: the house battery is too low. Charge first."), fan still
+  allowed. The bench config was restored and the latches removed afterwards.
