@@ -1272,3 +1272,5 @@ and his shunt reading 13–17 %, and it dropped his whole DC bus. Every battery 
   rixens, alerts and the panel restarted. `power.shutdown` shows the lowest cell 3.369 V (battery 401) with 2.85 /
   2.80 and a 30 s hold, no cause, no lockout, no latch file; no alerts, no failed unit, no warnings. derive and
   history were not restarted, so `energy.battery.min_cell_v` isn't recorded until they are.
+- Then (owner: "Restart derive and history"), heaters idle: only derive and history restarted;
+  `energy.battery.min_cell_v` 3.369 V and recorded from the first minute. No failed unit, no warnings.
