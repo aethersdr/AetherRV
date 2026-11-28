@@ -94,7 +94,54 @@ def fmt(x, nd=1, unit=""):
     return "—" if x is None else f"{x:.{nd}f}{unit}"
 
 
-def analyse(d, capacity_at="power_off"):
+def coolant_section(rows, t0, t_end, history=None):
+    """How fast the electric element heats the MCS7's coolant: time to each 5 °C, the rate, the peak, the element's
+    duty cycle (it stops when the MCS7 stops calling for heat), the cabin; the fan from AetherRV's history if given."""
+    out = ["## MCS7 coolant heat-up on the electric element\n"]
+    on = first(rows, lambda r: r.get("mcs7_electric") == "active", t0 - 300)
+    if not on:
+        return out[0] + "The element was never active in the record."
+    ta, c0 = on["t"], on.get("mcs7_coolant")
+    out.append(f"Element active from +{(ta - t0) / 60:.1f} min with the coolant at {fmt(c0)} °C and the cabin at {fmt(on.get('cabin_c'))} °C.\n")
+    out.append("| Coolant ≥ | After (min) | °C/min over the last step | Cabin °C |")
+    out.append("|---|---|---|---|")
+    prev = (ta, c0)
+    for step in range(10, 100, 5):
+        if c0 is not None and step <= c0:
+            continue
+        r = first(rows, lambda r, st=step: (r.get("mcs7_coolant") or -99) >= st, ta)
+        if not r or r["t"] > t_end:
+            break
+        rate = (r["mcs7_coolant"] - prev[1]) / ((r["t"] - prev[0]) / 60) if prev[1] is not None and r["t"] > prev[0] else None
+        out.append(f"| {step} °C | {(r['t'] - ta) / 60:.1f} | {fmt(rate, 2)} | {fmt(r.get('cabin_c'))} |")
+        prev = (r["t"], r["mcs7_coolant"])
+    span = [r for r in rows if ta <= r["t"] <= t_end and r.get("mcs7_coolant") is not None]
+    if span:
+        peak = max(span, key=lambda r: r["mcs7_coolant"])
+        out.append(f"\nPeak {peak['mcs7_coolant']:.1f} °C at +{(peak['t'] - ta) / 60:.1f} min.")
+    act = [r for r in rows if ta <= r["t"] <= t_end]
+    if act:
+        n_on = sum(1 for r in act if r.get("mcs7_electric") == "active")
+        flips = sum(1 for x, y in zip(act, act[1:]) if (x.get("mcs7_electric") == "active") != (y.get("mcs7_electric") == "active"))
+        first_off = first(act, lambda r: r.get("mcs7_electric") != "active")
+        out.append(f"The element was active {100 * n_on / len(act):.0f} % of the discharge ({flips} changes)"
+                   + (f"; first off at +{(first_off['t'] - ta) / 60:.1f} min ({first_off.get('mcs7_electric')}, coolant "
+                      f"{fmt(first_off.get('mcs7_coolant'))} °C, cabin {fmt(first_off.get('cabin_c'))} °C)." if first_off else "."))
+    if history and os.path.exists(history):
+        import sqlite3
+        con = sqlite3.connect(f"file:{history}?mode=ro", uri=True)
+        q = lambda k: con.execute("select t, v from samples where key = ? and t between ? and ? order by t", (k, ta, t_end)).fetchall()  # noqa: E731
+        fan = q("climate.rixens.fan_rpm")
+        fan_on = next((t for t, v in fan if v > 0), None)
+        out.append(f"Fan (history, 30 s): first running at +{(fan_on - ta) / 60:.1f} min." if fan_on else "Fan (history, 30 s): never ran.")
+        for k in ("climate.rixens.inlet_c", "climate.rixens.outlet_c"):
+            v = q(k)
+            if v:
+                out.append(f"{k.split('.')[-1]}: {v[0][1]:.1f} → max {max(x for _, x in v):.1f} °C.")
+    return "\n".join(out)
+
+
+def analyse(d, capacity_at="power_off", history=None):
     rows, ev = load(d)
     out = []
     p = out.append
@@ -204,6 +251,8 @@ def analyse(d, capacity_at="power_off"):
             p(f"- +{(e['t'] - t0) / 3600:.3f} h {e['what']}: {e.get('from')} → {e.get('to')}")
         elif k in ("action", "ABORT", "GATE", "RECHARGE", "LOWBATT_FINDING", "PROBE_OFF", "PROBE_ON"):
             p(f"- +{(e['t'] - t0) / 3600:.3f} h {k} {json.dumps({x: e[x] for x in e if x not in ('t', 'kind')}, default=str)[:200]}")
+    # the MCS7's coolant heat-up on the electric element (owner, 2026-11-28: "keep track of how long it's taking")
+    p("\n" + coolant_section(rows, t0, t_end, history))
     # the recharge
     chg0 = first(rows, lambda r: (r.get("bank_a") or 0) > 5, t_end)
     if chg0:
@@ -245,8 +294,9 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("dir")
     ap.add_argument("--capacity-at", choices=("power_off", "heat"), default="power_off")
+    ap.add_argument("--history", help="a copy of AetherRV's history.sqlite3 (the MCS7 fan, inlet and outlet)")
     a = ap.parse_args()
-    text, _ = analyse(a.dir, a.capacity_at)
+    text, _ = analyse(a.dir, a.capacity_at, a.history)
     print(text)
     return 0
 
