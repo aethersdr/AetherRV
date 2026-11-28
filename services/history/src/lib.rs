@@ -19,7 +19,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 /// The keys the charts use, in Python's order.
-pub const TRACKED: [&str; 42] = [
+pub const TRACKED: [&str; 44] = [
     "victron.battery.soc",
     "victron.battery.power",
     "victron.pv.power",
@@ -64,6 +64,10 @@ pub const TRACKED: [&str; 42] = [
     "energy.battery.to_full_ah",
     "energy.battery.soc_min",
     "energy.battery.soc_max",
+    // the first recorded charge (11-27 → 11-28) showed the batteries' own count reading full hours early (owner,
+    // 2026-11-28): the Lynx Shunt's own count and the batteries' summed current, to compare all three over a charge
+    "energy.battery.shunt_consumed_ah",
+    "batteries.ble.current",
 ];
 
 /// The Espar's diagnostics (owner, 2026-11-24: to look back at what the heater did, e.g. a power dip mid-run),

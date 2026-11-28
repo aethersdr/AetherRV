@@ -988,7 +988,7 @@ html.night .th-tube, html.night .th-bulb-o { stroke: var(--ink-2); }
 .bc-soc small { font-size: 36px; letter-spacing: 0; color: var(--ink-2); }
 .bc-sum { display: grid; gap: 4px; font-size: 17px; color: var(--ink-2); }
 .bc-state { display: inline-flex; align-items: center; gap: 8px; font-size: 19px; font-weight: 700; letter-spacing: 1px; text-transform: uppercase; color: var(--ink-2); }
-.bc-state .ic { width: 20px; height: 20px; } .bc-state.chg { color: var(--good); } .bc-state.dis { color: var(--c-batt); }
+.bc-state .ic { width: 20px; height: 20px; } .bc-state.chg { color: var(--good); } .bc-state.dis { color: var(--c-batt); } .bc-state.flt { color: var(--good); }
 .bank-glyph { width: 100%; height: auto; }
 .bank-glyph .g-shell { fill: color-mix(in srgb, var(--surface-2) 70%, transparent); stroke: var(--line); stroke-width: 2.5; }
 .bank-glyph .g-nub { fill: var(--surface-2); stroke: var(--line); stroke-width: 2.5; }

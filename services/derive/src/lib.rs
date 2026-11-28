@@ -1,8 +1,9 @@
 //! `aetherrv-derive`: derived values (ARCHITECTURE.md §2).
 //!
 //! * energy (`src/aetherrv/energy.py`, every 1 s): `energy.alternator.power`, `energy.alternator.source`,
-//!   `energy.dc.load` (the logic is `proto_n2k::energy::derive`), `energy.dc.load_a`, and the time to go
-//!   `energy.battery.to_go_s` / `.to_go_dir` ([`togo`]).
+//!   `energy.dc.load` (the logic is `proto_n2k::energy::derive`), `energy.dc.load_a`, the time to go
+//!   `energy.battery.to_go_s` / `.to_go_dir` ([`togo`]), and the Lynx Shunt's own Ah count
+//!   `energy.battery.shunt_consumed_ah` (for history).
 //! * the cabin average (`aetherrv_core::climate`, every 2 s), only with `[climate] cabin_source = "average"`:
 //!   `climate.cabin.temp`, `.humidity`, `.source`, `.front_temp` (front Ruuvi), `.rear_ruuvi_temp` (rear Ruuvi),
 //!   `.rear_temp` (the MCS7's sensor by the bed).
@@ -30,8 +31,8 @@ pub const REAR_STALE: f64 = climate::MCS7_STALE;
 /// What the cabin average reads.
 pub const CABIN_INPUTS: [&str; 9] = climate::INPUTS;
 
-/// What the energy figures read (the last three for the time to go, [`togo`]).
-pub const ENERGY_INPUTS: [&str; 9] = [
+/// What the energy figures read (from `batteries.ble` on, for the time to go, [`togo`], and its records).
+pub const ENERGY_INPUTS: [&str; 11] = [
     "victron.alternator.power",
     "alternator.power",
     "victron.dc.load",
@@ -41,10 +42,13 @@ pub const ENERGY_INPUTS: [&str; 9] = [
     "batteries.ble",
     "batteries.ble.current",
     "victron.battery.ttg",
+    "victron.vebus.state",
+    "victron.batteries",
 ];
 
 /// `energy.battery.to_go_s` / `energy.battery.to_go_dir` for one loop step: the bank current (the shunt's, else the
-/// batteries' sum) into the running average, then [`togo::to_go`]. No current at all clears the average.
+/// batteries' sum) into the running average, then [`togo::to_go`]; nothing while the MultiPlus holds the bank in
+/// Float or Storage (the average keeps running). No current at all clears the average.
 pub fn derive_to_go(state: &dyn StateView, avg: &mut togo::Avg, now: f64) -> Vec<(String, Value)> {
     let num = |k: &str| state.get(k).and_then(|v| v.as_f64());
     let amps = num("victron.battery.current").or_else(|| num("batteries.ble.current"));
@@ -60,7 +64,8 @@ pub fn derive_to_go(state: &dyn StateView, avg: &mut togo::Avg, now: f64) -> Vec
         _ => vec![],
     };
     let ah = togo::bank_ah(&rows);
-    let (secs, dir) = togo::to_go(a, ah, num("victron.battery.ttg"));
+    let holding = togo::charger_holding(num("victron.vebus.state"));
+    let (secs, dir) = togo::to_go(a, ah, num("victron.battery.ttg"), holding);
     let socs = togo::soc_range(&rows);
     // also recorded by history (owner, 2026-11-27): to learn this van's end-of-charge taper from its own charges
     vec![
@@ -70,7 +75,19 @@ pub fn derive_to_go(state: &dyn StateView, avg: &mut togo::Avg, now: f64) -> Vec
         ("energy.battery.to_full_ah".into(), jof(ah.map(|x| aetherrv_core::num::round(x.1, 1)))),
         ("energy.battery.soc_min".into(), jof(socs.map(|x| x.0))),
         ("energy.battery.soc_max".into(), jof(socs.map(|x| x.1))),
+        // the Lynx Shunt's own count (Ah below its 100 %, negative), recorded to compare its count with the batteries'
+        // and with its current over a whole charge (owner, 2026-11-28)
+        ("energy.battery.shunt_consumed_ah".into(), jof(shunt_consumed(state.get("victron.batteries")))),
     ]
+}
+
+/// ConsumedAmphours of the first battery monitor (the Lynx Shunt, `kind` "monitor") in `victron.batteries`.
+pub fn shunt_consumed(batteries: Option<Value>) -> Option<f64> {
+    let Some(Value::Array(list)) = batteries else { return None };
+    list.iter()
+        .filter(|b| b.get("kind").and_then(Value::as_str) == Some("monitor"))
+        .find_map(|b| b.get("ConsumedAmphours").and_then(Value::as_f64))
+        .map(|c| aetherrv_core::num::round(c, 1))
 }
 
 /// Cabin temperature as the mean of the fresh sensors out of the front Ruuvi, the rear Ruuvi (when configured) and

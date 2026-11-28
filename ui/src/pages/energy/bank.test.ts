@@ -181,3 +181,21 @@ describe("time to go, both ways (owner, 2026-11-27)", () => {
       "energy.battery.to_go_s": 9720, "energy.battery.to_go_dir": "full" })).line1).toBe("13.49 V · 65.1 A · 2 h 42 m to full at this rate");
   });
 });
+
+describe("Float and Storage (owner, 2026-11-28)", () => {
+  it("say what the MultiPlus is doing, not Charging / Discharging, and no time to go", () => {
+    expect(bankState(-12, 5)).toEqual(["Float", "plug", "flt"]);       // the van at 08:50 on 11-28: −12 W
+    expect(bankState(14, 5)[0]).toBe("Float");                         // … and a minute later +14 W
+    expect(bankState(-70, 6)[0]).toBe("Storage");
+    expect(bankState(-260, 9)[0]).toBe("Discharging");                 // inverting: the bank power again
+    expect(bankState(878, 3)[0]).toBe("Charging");                     // Bulk
+    expect(bankState(-12, null)[0]).toBe("Discharging");
+    // a time from an older derive (or the average) is not shown in Float
+    const float = { "victron.battery.voltage": 13.41, "victron.battery.current": -0.9, "victron.battery.power": -12,
+      "victron.vebus.state": 5, "energy.battery.to_go_s": 2182560, "energy.battery.to_go_dir": "empty" };
+    expect(toGoText(getter(float))).toBe("");
+    const v = headView(getter(float));
+    expect(v.st[0]).toBe("Float");
+    expect(v.line1).toBe("13.41 V · -0.9 A");
+  });
+});

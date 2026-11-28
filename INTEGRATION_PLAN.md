@@ -1104,8 +1104,8 @@ installed (UI only) and the panel restarted; no other service restarted, no fail
 ## 57. Time to go, charging and discharging (2026-11-27, owner)
 
 Owner: the Energy page's "to go" never showed; it should work for charge and discharge. Venus OS computes TimeToGo
-only while discharging, and on the van the Lynx Shunt's is null even then (no capacity set; its SoC, 77 %, had drifted
-from the batteries' 85-99 %). The batteries carry what is needed: each one's remaining Ah and SoC (no full-charge
+only while discharging, and on the van the Lynx Shunt's is null even then (its SoC, 77 %, had drifted from the
+batteries' 85-99 %; "no capacity set" as first written here was wrong: its capacity is 1840 Ah, see §58). The batteries carry what is needed: each one's remaining Ah and SoC (no full-charge
 capacity in the RoyPow frames; their SoC implies about 450 Ah full, not the nominal 460).
 - The derive service publishes `energy.battery.to_go_s` (whole minutes) and `energy.battery.to_go_dir`: to empty =
   the batteries' remaining Ah, to full = each battery's remaining Ah to its own 100 % SoC (`remaining × (100/SoC − 1)`;
@@ -1135,3 +1135,45 @@ different times). After a couple of full charges the taper is fitted from that. 
 On the van (owner yes), heaters idle: 0e09229 installed, then only derive, history and the panel restarted; recording
 started mid-charge (Bulk, 65 A, batteries 87–100 %, 148.7 Ah to full, "2 h 18 m to full at this rate · Bulk"); all
 eight keys sampled within the first minute. No failed unit, no warnings.
+
+## 58. The first recorded charge, and Float on the Energy card (2026-11-28, owner)
+
+Owner: "the batteries should be fully topped up and the system in float". They were: the MultiPlus went Bulk →
+Absorption (13.86 V, the current falling 63 → 11.5 A) → Float, the solar charger in Float too, all four batteries at
+100 % and 0.0 A. The card didn't say so: the headline 101 % (1855 of 1840 Ah), and the header flipping with the loads
+between "Discharging · 13.41 V · −0.9 A · 25 d to go" (Home: "25 d remaining at current draw") and "Charging · 13.41 V
+· 1.1 A"; Float appeared nowhere. Straight after Float the bank carried the loads at about −5 A for 40 minutes (shore
+0 W) while its voltage settled from 13.86 to 13.41 V: normal, but read as a discharge with about 15 days to go.
+
+The night's history (§57's recording) showed a larger problem than the taper:
+- At the start of recording the card said 2 h 18 m to full; Float came about 10 hours later.
+- The batteries' own SoC read 100 % on all four about 7 hours before Float, and their summed Ah stopped rising at
+  1858 an hour after; the MultiPlus stayed in Bulk at about 65 A (shore about 1100 W, steady) and the shunt counted
+  416 Ah into the bank after "100 %" (618 Ah from the start of recording to Float). The voltage agrees the bank was
+  not full: flat at 13.49–13.55 V at 65 A until about 3 hours before Float, then the knee.
+- While they still counted, the batteries recorded 166 Ah to the shunt's 202 Ah.
+- So `energy.battery.to_full_ah` read 0 through the whole real end of the charge: there is no taper to fit against it.
+  The real taper was about an hour of Absorption at the end of 11 hours of Bulk at the shore limit. The batteries' Ah
+  also drive the headline %, Ah left and the time to empty. One night; the cause is not asserted.
+
+The Lynx Shunt (read-only from the Cerbo): capacity 1840 Ah, charged voltage 13.70 V, tail current 0.5 % (9.2 A),
+charged detection 3 min, charge efficiency 98 %, Peukert 1.05. Its SoC also reached 100 % about 3 hours before Float,
+by counting; it then held there, so it is at the real full now only by that. It never synchronised: the MultiPlus
+left Absorption at about 11.5 A, above the 9.2 A tail current, and Victron's SmartShunt manual says the tail current
+must be set higher than the current at which the charger stops. On the night's curve (voltage ≥ 13.70 V and current
+under the tail for 3 minutes): 0.5 % never; 1.0 % (18.4 A) 13 minutes and 3 Ah before Float; 1.5 % (27.6 A) 28
+minutes and 8 Ah before; 2 % 38 minutes and 13 Ah; 4 % (the default) 85 minutes and 56 Ah. Victron's lithium values:
+charged voltage 13.9 V but "just below the voltage at which the charger completes the charge cycle" (the MultiPlus
+absorbs at 13.86 V, so 13.70 stays), Peukert 1.01, charge efficiency 98 %. Its count agrees with its own current (−3.4
+Ah against −3.49 integrated, the first hour of Float), but overnight its SoC rose 21.3 % for 447 Ah counted, where
+1840 Ah at 98 % gives 23.8 %: not explained.
+
+Built (owner: "Say Float, no time"):
+- derive: no time to go while the MultiPlus is in Float or Storage (`victron.vebus.state` 5 / 6, now subscribed);
+  the average keeps running. The solar charger's Float doesn't count: with the MultiPlus inverting, loads beyond the
+  sun drain the bank for real. derive also publishes `energy.battery.shunt_consumed_ah` (the Lynx Shunt's
+  ConsumedAmphours, lifted from `victron.batteries`, so the Victron service needn't restart).
+- history records `energy.battery.shunt_consumed_ah` and `batteries.ble.current` too, to compare the three counts
+  over the next charge.
+- The Energy header reads FLOAT (or STORAGE) with the plug icon, the volts and amps, and no time.
+

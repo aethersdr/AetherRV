@@ -158,3 +158,34 @@ fn time_to_go_and_the_charge_figures() {
     assert_eq!((out["energy.battery.left_ah"].clone(), out["energy.battery.to_full_ah"].clone()), (json!(1645.0), json!(163.1)));
     assert_eq!((out["energy.battery.soc_min"].clone(), out["energy.battery.soc_max"].clone()), (json!(86.0), json!(100.0)));
 }
+
+#[test]
+fn no_time_to_go_while_the_multiplus_holds_the_bank_and_the_shunts_count_recorded() {
+    // the van at 08:00 on 11-28: all four batteries full, the MultiPlus in Float, the bank settling at about −5 A
+    let full = json!([
+        {"ok": true, "remaining_ah": 461.8, "soc": 100}, {"ok": true, "remaining_ah": 462.3, "soc": 100},
+        {"ok": true, "remaining_ah": 464.9, "soc": 100}, {"ok": true, "remaining_ah": 466.4, "soc": 100}]);
+    let s = StateStore::new();
+    s.update([
+        ("victron.battery.current", json!(-5.0)),
+        ("victron.vebus.state", json!(5)),
+        ("batteries.ble", full.clone()),
+        ("victron.batteries", json!([
+            {"kind": "monitor", "ProductName": "Lynx Shunt 1000A VE.Can", "ConsumedAmphours": -3.4000000953674316},
+            {"kind": "bms", "ConsumedAmphours": null}])),
+    ]);
+    let mut avg = aetherrv_derive::togo::Avg::default();
+    let out: std::collections::HashMap<String, Value> = aetherrv_derive::derive_to_go(&s, &mut avg, 100.0).into_iter().collect();
+    assert_eq!((out["energy.battery.to_go_s"].clone(), out["energy.battery.to_go_dir"].clone()), (Value::Null, Value::Null));
+    assert_eq!(out["energy.battery.left_ah"], json!(1855.4), "the charge figures are still published");
+    assert_eq!(out["energy.battery.shunt_consumed_ah"], json!(-3.4));
+    // Storage too; inverting (shore gone) counts down again, from the same running average
+    s.update([("victron.vebus.state", json!(6))]);
+    assert_eq!(aetherrv_derive::derive_to_go(&s, &mut avg, 130.0)[0].1, Value::Null);
+    s.update([("victron.vebus.state", json!(9))]);
+    let out: std::collections::HashMap<String, Value> = aetherrv_derive::derive_to_go(&s, &mut avg, 160.0).into_iter().collect();
+    assert_eq!(out["energy.battery.to_go_dir"], json!("empty"));
+    // no monitor, or no Victron at all: unknown
+    assert_eq!(aetherrv_derive::shunt_consumed(Some(json!([{"kind": "bms", "ConsumedAmphours": 1.0}]))), None);
+    assert_eq!(aetherrv_derive::shunt_consumed(None), None);
+}

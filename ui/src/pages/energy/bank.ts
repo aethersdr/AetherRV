@@ -27,17 +27,24 @@ export function bankPct(ble: readonly Ble[], shuntSoc: number | null | undefined
   return shuntSoc ?? null;
 }
 
-/** "Charging" / "Discharging" / "Standby" from the bank power (W): [label, icon, class]. */
-export function bankState(bp: number | null | undefined): readonly [string, string, string] {
+/** The MultiPlus states in which it holds a full bank (owner, 2026-11-28: the card says so, not Charging / Discharging). */
+export const HOLD_STATE: Record<number, string> = { 5: "Float", 6: "Storage" };
+
+/** [label, icon, class]: "Float" / "Storage" while the MultiPlus holds the bank (the loads cycling a few watts either
+ *  way is no charge or discharge); otherwise "Charging" / "Discharging" / "Standby" from the bank power (W). */
+export function bankState(bp: number | null | undefined, vebus?: number | null): readonly [string, string, string] {
+  const hold = vebus == null ? undefined : HOLD_STATE[vebus];
+  if (hold) return [hold, "plug", "flt"];
   return bp == null ? ["", "", ""] : bp > 5 ? ["Charging", "bolt", "chg"] : bp < -5 ? ["Discharging", "battery", "dis"] : ["Standby", "battery", ""];
 }
 
 export interface HeadView { pct: number | null; pctTitle: string; st: readonly [string, string, string]; line1: string; line2: string }
 /** The time to go (derive: `energy.battery.to_go_*`, the batteries' own Ah over the averaged bank current), shown only
- *  when it agrees with the Charging / Discharging label: " · 2 h 42 m to full" or " · 3 d to go"; nothing at rest. */
+ *  when it agrees with the Charging / Discharging label: " · 2 h 42 m to full" or " · 3 d to go"; nothing at rest or
+ *  in Float / Storage. */
 export function toGoText(get: <T>(k: string) => T | undefined): string {
   const s = get<number | null>("energy.battery.to_go_s"), dir = get<string | null>("energy.battery.to_go_dir");
-  const st = bankState(get<number | null>("victron.battery.power"))[2];
+  const st = bankState(get<number | null>("victron.battery.power"), get<number | null>("victron.vebus.state"))[2];
   if (!s) return "";
   if (dir === "empty" && st === "dis") return ` · ${fmtTTG(s)} to go`;
   if (dir !== "full" || st !== "chg") return "";
@@ -59,7 +66,7 @@ export function headView(get: <T>(k: string) => T | undefined): HeadView {
   return {
     pct: bankPct(ble, get<number | null>("victron.battery.soc")),
     pctTitle: withAh.length ? `${withAh.length} batteries: available Ah ÷ ${BATT_AH * withAh.length} Ah` : "Lynx shunt SoC",
-    st: bankState(get<number | null>("victron.battery.power")),
+    st: bankState(get<number | null>("victron.battery.power"), get<number | null>("victron.vebus.state")),
     line1: `${num(get("victron.battery.voltage"), 2)} V · ${num(get("victron.battery.current"), 1)} A${toGoText(get)}`,
     line2: `${rem == null ? "" : `${Math.round(rem)} / ${BATT_AH * ble.length} Ah · `}${ok.length} of ${ble.length} batteries via Bluetooth`,
   };

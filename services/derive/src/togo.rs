@@ -2,8 +2,9 @@
 //! `energy.battery.to_go_s` (whole minutes, in seconds) and `energy.battery.to_go_dir` (`"empty"` while discharging,
 //! `"full"` while charging, null at rest or when unknown).
 //!
-//! The Cerbo's own TimeToGo is no use here: Venus OS computes it only while discharging, and the van's Lynx Shunt has
-//! no capacity set (its SoC has drifted from the batteries'). So it is computed from the batteries themselves:
+//! The Cerbo's own TimeToGo is no use here: Venus OS computes it only while discharging, and on the van the Lynx
+//! Shunt's was null even then (its capacity is set, 1840 Ah; its SoC had drifted from the batteries'). So it is
+//! computed from the batteries themselves:
 //! * **Ah left**: the sum of each battery's own remaining Ah (Bluetooth, `batteries.ble`).
 //! * **Ah to full**: each battery's remaining Ah to its own 100 % SoC, `remaining × (100 / SoC − 1)`. Their SoC says
 //!   "full" at about 450 Ah, not the nominal 460, so a constant would overstate it and never reach 0.
@@ -12,6 +13,10 @@
 //!   [`AVG_S`] seconds, weighted by time, as a battery monitor's time-to-go does; the average restarts when the
 //!   current changes direction, so a load switching on mid-charge doesn't show an absurd time.
 //! * Within ±[`DEADBAND_A`] A nothing is shown; with no battery data, the Cerbo's value while discharging only.
+//! * Nothing while the MultiPlus holds the bank in Float or Storage ([`charger_holding`], owner 2026-11-28): the
+//!   charger carries the loads, and the small current either way as they cycle (or the bank settling after
+//!   Absorption, about −5 A for 40 minutes on the van) is no countdown. The solar charger's Float doesn't count: with
+//!   the MultiPlus inverting, loads beyond the sun drain the bank for real.
 
 use serde_json::{Value, json};
 
@@ -82,11 +87,17 @@ impl Avg {
     }
 }
 
-/// (seconds, direction) for an average current, the bank's Ah and the Cerbo's TimeToGo (s).
-pub fn to_go(avg_a: Option<f64>, ah: Option<(f64, f64)>, cerbo_ttg: Option<f64>) -> (Value, Value) {
+/// The MultiPlus's state (`victron.vebus.state`) is Float (5) or Storage (6): it holds a full bank.
+pub fn charger_holding(vebus_state: Option<f64>) -> bool {
+    matches!(vebus_state.map(|s| s.round() as i64), Some(5 | 6))
+}
+
+/// (seconds, direction) for an average current, the bank's Ah, the Cerbo's TimeToGo (s) and whether the MultiPlus is
+/// holding the bank ([`charger_holding`]).
+pub fn to_go(avg_a: Option<f64>, ah: Option<(f64, f64)>, cerbo_ttg: Option<f64>, holding: bool) -> (Value, Value) {
     let none = (Value::Null, Value::Null);
     let Some(a) = avg_a else { return none };
-    if a.abs() < DEADBAND_A {
+    if holding || a.abs() < DEADBAND_A {
         return none;
     }
     let secs = |h: f64| json!(((h * 3600.0) / 60.0).round() as i64 * 60);
@@ -132,16 +143,32 @@ mod tests {
     fn charge_discharge_rest_and_full() {
         let ah = Some((1623.8, 175.0));
         // charging at 65 A: 175 Ah to full = 2 h 42 m (2.69 h)
-        assert_eq!(to_go(Some(65.0), ah, None), (json!(9720), json!("full")));
+        assert_eq!(to_go(Some(65.0), ah, None, false), (json!(9720), json!("full")));
         // discharging at 20 A: 1623.8 Ah = 81.2 h
-        assert_eq!(to_go(Some(-20.0), ah, None), (json!(292_260), json!("empty")));
+        assert_eq!(to_go(Some(-20.0), ah, None, false), (json!(292_260), json!("empty")));
         // at rest, and full
-        assert_eq!(to_go(Some(0.4), ah, None), (Value::Null, Value::Null));
-        assert_eq!(to_go(Some(30.0), Some((1800.0, 0.2)), None), (Value::Null, Value::Null));
+        assert_eq!(to_go(Some(0.4), ah, None, false), (Value::Null, Value::Null));
+        assert_eq!(to_go(Some(30.0), Some((1800.0, 0.2)), None, false), (Value::Null, Value::Null));
         // no battery data: the Cerbo's figure while discharging only, never a guess while charging
-        assert_eq!(to_go(Some(-20.0), None, Some(86_420.0)), (json!(86_400), json!("empty")));
-        assert_eq!(to_go(Some(20.0), None, Some(86_420.0)), (Value::Null, Value::Null));
-        assert_eq!(to_go(None, ah, None), (Value::Null, Value::Null));
+        assert_eq!(to_go(Some(-20.0), None, Some(86_420.0), false), (json!(86_400), json!("empty")));
+        assert_eq!(to_go(Some(20.0), None, Some(86_420.0), false), (Value::Null, Value::Null));
+        assert_eq!(to_go(None, ah, None, false), (Value::Null, Value::Null));
+    }
+
+    #[test]
+    fn nothing_while_the_multiplus_holds_the_bank_in_float_or_storage() {
+        // the van at 08:00 on 11-28: Float, the bank settling after Absorption at about −5 A, then the loads cycling
+        let ah = Some((1855.4, 0.0));
+        assert_eq!(to_go(Some(-5.0), ah, None, true), (Value::Null, Value::Null), "not \"15 d to go\"");
+        assert_eq!(to_go(Some(-3.1), ah, Some(600_000.0), true), (Value::Null, Value::Null), "nor the Cerbo's figure");
+        assert_eq!(to_go(Some(20.0), Some((1700.0, 140.0)), None, true), (Value::Null, Value::Null));
+        assert!(charger_holding(Some(5.0)) && charger_holding(Some(6.0)));
+        // Bulk, Absorption, inverting, off, unknown: not holding
+        for s in [Some(3.0), Some(4.0), Some(9.0), Some(0.0), None] {
+            assert!(!charger_holding(s), "{s:?}");
+        }
+        // inverting (the solar charger may be in Float): a real discharge still counts down
+        assert_eq!(to_go(Some(-20.0), Some((1623.8, 175.0)), None, charger_holding(Some(9.0))), (json!(292_260), json!("empty")));
     }
 
     #[test]

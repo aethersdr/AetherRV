@@ -115,6 +115,18 @@ test("the battery card, tiles, controls and chart show the state", async ({ page
   await page.screenshot({ path: `${OUT}/react-energy-fixture.png` });
 });
 
+test("Float: the card says what the MultiPlus is doing, with no time to go (owner, 2026-11-28)", async ({ page }) => {
+  // the van after a full charge: the loads cycle a few watts either way while the MultiPlus floats
+  await stubGateway(page, { state: { ...STATE, "victron.vebus.state": 5, "victron.battery.power": -12, "victron.battery.current": -0.9,
+    "victron.battery.voltage": 13.41, "energy.battery.to_go_s": 2182560, "energy.battery.to_go_dir": "empty" } });
+  await page.goto("/#energy");
+  const head = page.locator("#bc-head");
+  await expect(head.locator(".bc-state")).toHaveText(/^Float$/i);
+  await expect(head.locator(".bc-state")).toHaveClass(/\bflt\b/);
+  await expect(head).toContainText("13.41 V · -0.9 A");
+  await expect(head).not.toContainText("to go");
+});
+
 test("a MultiPlus mode change asks first; Cancel sends nothing, Confirm sends one command", async ({ page }) => {
   const gw = await stubGateway(page);
   await page.goto("/#energy");
