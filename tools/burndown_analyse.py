@@ -206,7 +206,8 @@ def analyse(d, capacity_at="power_off", history=None, fanlog=None):
     cap = ah(cap_row["t"]) if cap_row else ah(t_end)
     capw = wh(cap_row["t"]) if cap_row else wh(t_end)
     n = len([1 for i in range(NB) if start.get(f"b{i + 1}_ok")]) or NB
-    p(f"\nMeasured to the {'power-off' if cap_row is poff else 'heat'} line: **{cap:.1f} Ah / {capw:.0f} Wh** for {n} batteries "
+    to = ("the power-off line" if cap_row is poff else "the heat line") if cap_row else "the end of the discharge (no cutoff line reached: NOT the bank's capacity)"
+    p(f"\nMeasured to {to}: **{cap:.1f} Ah / {capw:.0f} Wh** for {n} batteries "
       f"= {cap / n:.1f} Ah / {capw / n:.0f} Wh each, against the data sheet's {DATASHEET_AH:.0f} Ah / {DATASHEET_WH:.0f} Wh "
       f"({100 * cap / (n * DATASHEET_AH):.1f} % / {100 * capw / (n * DATASHEET_WH):.1f} %). The data sheet rates it at 0.2C after a "
       f"14.6 V charge to the end-of-discharge voltage; this was ≈{abs(window(rows, t0, t0 + 3600, 'bank_a') or 0) / (n * DATASHEET_AH):.3f}C "
@@ -238,9 +239,11 @@ def analyse(d, capacity_at="power_off", history=None, fanlog=None):
           f"**{1000 * abs((v1 - v0) / (i1 - i0)):.2f} mΩ**")
     # SoC accuracy and the batteries' current
     p("\n## SoC against the truth (1 − Ah out / measured capacity)\n")
+    if not cap_row:
+        p("Not computed: the bank wasn't taken to a cutoff line, so its capacity (the truth) isn't known.")
     p("| Ah out | Truth | Shunt | Error | Batteries (min–max) | Error (mean) |")
     p("|---|---|---|---|---|---|")
-    for frac in (0.1, 0.25, 0.5, 0.75, 0.9, 0.95):
+    for frac in ((0.1, 0.25, 0.5, 0.75, 0.9, 0.95) if cap_row else ()):
         r = first(rows, lambda r, fr=frac: ah(r["t"]) >= fr * cap, t0) if cap else None
         if not r:
             continue
