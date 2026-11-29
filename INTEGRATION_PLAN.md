@@ -1322,3 +1322,19 @@ staying off).
   reachable and CONNECTED throughout, uptime 347 → 3934 s without a reset (the old cut-outs came after 99–822 s on
   ch16 and once 42 min on ch15), power 16–51 W, software and update state unchanged; three half-second
   "Obstructed" blips only. AetherRV's Starlink-offline alert (180 s) stays the watch from here.
+
+**The run (2026-11-28/29).** Phase 1 rehearsal: the element drew 1,572 W AC, the bank −137 A. The load started
+13:34 from full (shunt 0 Ah); the MCS7's furnace source off and setpoint 30 °C for the test (owner). Steady
+1,572–1,577 W AC, −137 to −148 A, the bank 13.0 → 12.6 V; per-battery current 35.4–36.0 A (±1 %); cell spread
+≈ 7 mV mid-curve; cells 6 → 26 °C, MOS 11 → 28 °C (mostly the cabin warming from 5 °C). Probes (element off
+120 s): 75 % at 458 Ah, 50 % at 916 Ah, 25 % at 1,374 Ah; bank resistance ≈ 1.35 → 0.9 mΩ as the cells warmed,
+most of it wiring (each battery read ≈ 0.13 V above the shunt at 141 A). The batteries' own Ah fell ≈ 4.5 % faster
+than the shunt counted (their current sensors read ≈ 1 % high). The MCS7's coolant rose 8 → 47 °C in ≈ 1 h and
+held 47–53 °C with the cabin fan at 100 % (`climate.rixens.fan_rpm` is the burner's blower; the cabin fan is
+`fan_running`). **At 00:30:45 the MultiPlus's own low-battery cut-off stopped the inverter** ("Low battery
+voltage", state 0) with the shunt at 12.59 V under ≈ 147 A, 15.0 % and **1,557 Ah out**, the lowest cell 3.178 V,
+well above AetherRV's 2.85 / 2.80 V lines; the recorder logged it as a finding and turned the element off within a
+second. At base load (5.4 A) the cell lines were ≈ 35–50 h away, so (owner: "End the discharge, recharge") the
+MultiPlus went back to On and the MPPT on at 00:40: Bulk at 63.6 A from shore. Capacity and the knee (the last
+≈ 15 %) are not measured; the 2.85 / 2.80 V lines weren't reached. Finding: the MultiPlus's low-battery cut-off
+(VEConfigure) is set high enough to stop a heavy AC load at ≈ 15 % left.
