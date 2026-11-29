@@ -1318,3 +1318,7 @@ backup edited the same way so its restore keeps it). The tile shows on at 0.2 A 
 service released VS 8 (held on), its normal stuck-press guard; channel 8 stayed on. The dish booted once with the
 install (58 s outage); an hour's watch of the dish follows for the old cut-out (the channel dropping to ~2 V and
 staying off).
+- The hour's watch (owner: "monitor the starlink for the next hour"): no drop-out. 119 polls 15:11–16:11, the dish
+  reachable and CONNECTED throughout, uptime 347 → 3934 s without a reset (the old cut-outs came after 99–822 s on
+  ch16 and once 42 min on ch15), power 16–51 W, software and update state unchanged; three half-second
+  "Obstructed" blips only. AetherRV's Starlink-offline alert (180 s) stays the watch from here.
