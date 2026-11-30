@@ -1338,3 +1338,19 @@ second. At base load (5.4 A) the cell lines were ≈ 35–50 h away, so (owner: 
 MultiPlus went back to On and the MPPT on at 00:40: Bulk at 63.6 A from shore. Capacity and the knee (the last
 ≈ 15 %) are not measured; the 2.85 / 2.80 V lines weren't reached. Finding: the MultiPlus's low-battery cut-off
 (VEConfigure) is set high enough to stop a heavy AC load at ≈ 15 % left.
+
+**The recharge (2026-11-29/30).** Production config restored at 00:4x (owner: "Restore now"); the recorder kept
+running to Float. Bulk from shore at a steady 65.2 A mean (10 A shore limit); 1.98 h of it off shore (the owner
+drove: the WS500 alternator put in 215 Ah at 92–154 A); Absorption at 23:13 after 22.6 h, Float at 00:13 (the
+MultiPlus's fixed hour). **1,566.7 Ah in to full against 1,557.8 Ah out: 99.4 % coulombic efficiency** (the shunt's
+own setting is 98 %, so it counted ≈ 24 Ah short: −30.5 Ah at the start of Absorption when the bank needed 6.4 Ah).
+The taper at 13.86 V: ≤ 40 A after 2 min, ≤ 20 A after 7, ≤ 10 A after 10, ≤ 5 A after 18, ≤ 2 A after 22; the
+rest of the hour at ≈ 0 A. **The shunt synced to 100 %** (AutomaticSyncs 38 → 39) 11 min into Absorption at
+8.4 A, a few Ah before the real end: the 1.0 % tail now works. **The batteries' own SoC read 100 % early**: the first
+at 21:42 (104 Ah before full), all four at 22:29 (54 Ah before full); over the discharge their own Ah fell 3.7 %
+faster than the shunt while their currents summed to 100.2 % of it, so the error is in their counting, not their
+sensors. No battery came near the full-charge cut-off: the highest battery 13.93 V, the highest cell 3.505 V, no
+sample at ≥ 13.95 V with under 3.6 A in; no charge switch opened. Current sharing in the taper (20 A in): 2.0 / 3.7 /
+11.7 / 3.9 A (354, with the lowest cells, took the most). Cell spreads at the end of Absorption 38 / 21 / 29 / 59 mV;
+battery 401's grew 32 → 63 mV during Absorption (its cell 2 lagging at 3.44 V while cell 4 reached 3.50 V), which
+raised AetherRV's "cells out of balance" warning (> 50 mV) at 23:35.

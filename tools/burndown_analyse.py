@@ -211,7 +211,8 @@ def analyse(d, capacity_at="power_off", history=None, fanlog=None):
       f"= {cap / n:.1f} Ah / {capw / n:.0f} Wh each, against the data sheet's {DATASHEET_AH:.0f} Ah / {DATASHEET_WH:.0f} Wh "
       f"({100 * cap / (n * DATASHEET_AH):.1f} % / {100 * capw / (n * DATASHEET_WH):.1f} %). The data sheet rates it at 0.2C after a "
       f"14.6 V charge to the end-of-discharge voltage; this was ≈{abs(window(rows, t0, t0 + 3600, 'bank_a') or 0) / (n * DATASHEET_AH):.3f}C "
-      "after a 13.9 V charge, to a 2.80 V lowest cell.")
+      + ("after a 13.9 V charge, to a 2.80 V lowest cell." if cap_row else
+         f"after a 13.9 V charge; the lowest cell reached {fmt(min(r.get('min_cell_v') or 9 for r in rows if t0 <= r['t'] <= t_end), 3)} V."))
     # the knee
     p("\n## The lowest cell under load: Ah out when it first reached …\n")
     p("| Lowest cell ≤ | Ah out | Ah before the measured end | Bank V | Battery |")
