@@ -94,10 +94,10 @@ def fmt(x, nd=1, unit=""):
     return "—" if x is None else f"{x:.{nd}f}{unit}"
 
 
-def fan_section(fanlog, ta):
+def fan_section(fanlog, ta, t_end=None):
     """The MCS7's cabin fan (fan_running, auto %), from the watcher's per-minute log: AetherRV keeps no history of it."""
     with open(fanlog) as fh:
-        rows = [r for r in csv.DictReader(fh)]
+        rows = [r for r in csv.DictReader(fh) if t_end is None or float(r["t"]) <= t_end]
     on = [r for r in rows if r.get("fan_running") == "true"]
     if not rows:
         return "Cabin fan: no log."
@@ -143,7 +143,7 @@ def coolant_section(rows, t0, t_end, history=None, fanlog=None):
                    + (f"; first off at +{(first_off['t'] - ta) / 60:.1f} min ({first_off.get('mcs7_electric')}, coolant "
                       f"{fmt(first_off.get('mcs7_coolant'))} °C, cabin {fmt(first_off.get('cabin_c'))} °C)." if first_off else "."))
     if fanlog and os.path.exists(fanlog):
-        out.append(fan_section(fanlog, ta))
+        out.append(fan_section(fanlog, ta, t_end))
     if history and os.path.exists(history):
         import sqlite3
         con = sqlite3.connect(f"file:{history}?mode=ro", uri=True)
@@ -259,7 +259,8 @@ def analyse(d, capacity_at="power_off", history=None, fanlog=None):
         shares = [mean([r.get(f"b{i + 1}_a") for r in hi]) for i in range(NB)]
         names = [start.get(f"b{i + 1}_name") for i in range(NB)]
         p("Current sharing: " + ", ".join(f"{nm} {fmt(sh)} A" for nm, sh in zip(names, shares)) + ".")
-    bms_out = (start.get("bms_left_ah") or 0) - ((cap_row or rows[-1]).get("bms_left_ah") or 0)
+    last_dis = [r for r in rows if t0 <= r["t"] <= t_end][-1]
+    bms_out = (start.get("bms_left_ah") or 0) - ((cap_row or last_dis).get("bms_left_ah") or 0)
     p(f"The batteries' own Ah left fell {bms_out:.1f} Ah over the same span ({100 * bms_out / cap:.1f} % of the shunt's count)." if cap else "")
     # the cutoff timeline
     p("\n## Cutoff timeline\n")
@@ -286,6 +287,32 @@ def analyse(d, capacity_at="power_off", history=None, fanlog=None):
         p(f"From +{(chg0['t'] - t0) / 3600:.2f} h: Absorption after {fmt((ab['t'] - chg0['t']) / 3600 if ab else None, 2)} h, "
           f"Float after {fmt((tf - chg0['t']) / 3600 if fl else None, 2)} h{'' if fl else ' (not reached in the record)'}; "
           f"{ah_in:.1f} Ah in against {ah_out_total:.1f} Ah out (charge efficiency {100 * ah_out_total / ah_in:.1f} %)." if ah_in else "")
+        off = [(x, y) for x, y in zip(rows, rows[1:]) if chg0["t"] <= x["t"] < tf and x.get("vebus_state") == 9]
+        if off:
+            ah_off = sum(((x.get("bank_a") or 0) + (y.get("bank_a") or 0)) / 2 * (y["t"] - x["t"]) / 3600 for x, y in off)
+            p(f"Off shore (the MultiPlus inverting) for {sum(y['t'] - x['t'] for x, y in off) / 3600:.2f} h of it: "
+              f"{ah_off:.1f} Ah in (the alternator and solar).")
+        if ab:
+            absn = [r for r in rows if ab["t"] <= r["t"] <= tf]
+            pv = max(((r.get(f"b{i + 1}_v") or 0), r.get(f"b{i + 1}_name")) for r in absn for i in range(NB))
+            cmax = max(((r.get(f"b{i + 1}_c{j + 1}") or 0), r.get(f"b{i + 1}_name")) for r in absn for i in range(NB) for j in range(4))
+            near = [r for r in absn if any((r.get(f"b{i + 1}_v") or 0) >= 13.95 and 0 < (r.get(f"b{i + 1}_a") or 0) < 3.6 for i in range(NB))]
+            p(f"Absorption {(tf - ab['t']) / 60:.0f} min: the bank {fmt(window(rows, ab['t'], ab['t'] + 60, 'bank_v'), 2)} V at "
+              f"{fmt(window(rows, ab['t'], ab['t'] + 60, 'bank_a'))} A → {fmt(window(rows, tf - 60, tf, 'bank_v'), 2)} V at "
+              f"{fmt(window(rows, tf - 60, tf, 'bank_a'))} A; the highest battery voltage {pv[0]:.2f} V ({pv[1]}), the highest cell "
+              f"{cmax[0]:.3f} V ({cmax[1]}). Samples with a battery at ≥ 13.95 V and under 3.6 A in (the B12460A's full-charge "
+              f"cut-off needs ≥ 14.0 V with under ≈3.5 A for 10 s): {len(near)}.")
+            taper = []
+            for amps in (40, 20, 10, 5, 2):
+                r = first(absn, lambda r, a=amps: (r.get("bank_a") or 99) <= a)
+                taper.append(f"≤ {amps} A after {(r['t'] - ab['t']) / 60:.0f} min" if r else f"≤ {amps} A not reached")
+            sync = first(absn, lambda r: (r.get("shunt_syncs") or 0) > (ab.get("shunt_syncs") or 0))
+            p("The taper: " + ", ".join(taper) + "; the shunt synced to 100 % "
+              + (f"after {(sync['t'] - ab['t']) / 60:.0f} min at {fmt(sync.get('bank_a'))} A." if sync else "not during Absorption."))
+            r20 = first(absn, lambda r: (r.get("bank_a") or 99) <= 20)
+            if r20:  # the batteries can't see under ≈1.3 A each, so not at the very end
+                p("Current sharing at 20 A into the bank: " + ", ".join(
+                    f"{r20.get(f'b{i + 1}_name')} {fmt(window(rows, r20['t'] - 30, r20['t'] + 30, f'b{i + 1}_a'))} A" for i in range(NB)) + ".")
         if fl:
             syncs0, syncs1 = start.get("shunt_syncs"), (first(rows, lambda r: True, tf + 600) or fl).get("shunt_syncs")
             p(f"Shunt automatic syncs {fmt(syncs0, 0)} → {fmt(syncs1, 0)}; cell spreads at the end of Absorption: "
