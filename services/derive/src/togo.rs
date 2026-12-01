@@ -50,7 +50,7 @@ pub struct Bank {
 pub fn from_shunt(soc: Option<f64>, consumed: Option<f64>, capacity: Option<f64>) -> Option<Bank> {
     let (soc, consumed, cap) = (soc?, consumed?, capacity?);
     (cap > 0.0).then(|| {
-        let used = (-consumed).clamp(0.0, cap);
+        let used = (-consumed).clamp(0.0, cap) + 0.0; // + 0.0: a consumed 0.0 is −0.0 here, published as "-0.0"
         Bank { basis: "shunt", soc: Some(soc.clamp(0.0, 100.0)), left_ah: cap - used, to_full_ah: used, capacity_ah: Some(cap) }
     })
 }
@@ -208,7 +208,8 @@ mod tests {
         let b = from_shunt(Some(98.46), Some(-30.5), Some(1840.0)).unwrap();
         assert_eq!((b.basis, b.soc, b.left_ah, b.to_full_ah, b.capacity_ah), ("shunt", Some(98.46), 1809.5, 30.5, Some(1840.0)));
         // synced: full
-        assert_eq!(from_shunt(Some(100.0), Some(0.0), Some(1840.0)).unwrap().to_full_ah, 0.0);
+        let full = from_shunt(Some(100.0), Some(0.0), Some(1840.0)).unwrap();
+        assert!(full.to_full_ah == 0.0 && full.to_full_ah.is_sign_positive(), "0, not -0 (the van's first reading)");
         // anything missing, or no capacity set: not the shunt
         assert!(from_shunt(None, Some(-1.0), Some(1840.0)).is_none());
         assert!(from_shunt(Some(50.0), None, Some(1840.0)).is_none());
