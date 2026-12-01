@@ -1360,6 +1360,10 @@ its "Ah left / capacity" line and the 3D bank's head show them ("1810 / 1840 Ah 
 Cerbo gone they fall back to the batteries' figures. The batteries' own `energy.battery.left_ah` / `.to_full_ah` /
 `.soc_min` / `.soc_max` keep their meaning (history and the burndown tools read them), and each battery's own figures
 stay in the table and the 3D blocks.
+**Deployed f95a69a 2026-12-01 (owner: "Deploy now")**: install, heaters idle, derive and the panel restarted, nothing
+else. In Float: basis shunt, 99.99 % (= the shunt's SoC), 1840 / 1840 Ah, no time to go; the batteries' keys still
+recorded (their count 10.4 Ah above the shunt's); the panel bundle carries the "(shunt)" line; no warnings.
+("to full" read -0.0 at full: c361391, for the next deploy.)
 
 ## 61. The Starlink on a relay (2026-11-28, owner)
 
