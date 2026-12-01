@@ -151,7 +151,7 @@ fn time_to_go_and_the_charge_figures() {
             {"ok": true, "remaining_ah": 390.0, "soc": 86}, {"ok": true, "remaining_ah": 392.0, "soc": 86},
             {"ok": true, "remaining_ah": 412.0, "soc": 92}, {"ok": true, "remaining_ah": 451.0, "soc": 100}])),
     ]);
-    let mut avg = aetherrv_derive::togo::Avg::default();
+    let mut avg = aetherrv_derive::togo::Track::default();
     let out: std::collections::HashMap<String, Value> = aetherrv_derive::derive_to_go(&s, &mut avg, 100.0).into_iter().collect();
     // 63.5 + 63.8 + 35.8 + 0 = 163.1 Ah to full at 65.8 A = 148.7 min → 149 min
     assert_eq!((out["energy.battery.to_go_s"].clone(), out["energy.battery.to_go_dir"].clone()), (json!(8940), json!("full")));
@@ -174,7 +174,7 @@ fn no_time_to_go_while_the_multiplus_holds_the_bank_and_the_shunts_count_recorde
             {"kind": "monitor", "ProductName": "Lynx Shunt 1000A VE.Can", "ConsumedAmphours": -3.4000000953674316},
             {"kind": "bms", "ConsumedAmphours": null}])),
     ]);
-    let mut avg = aetherrv_derive::togo::Avg::default();
+    let mut avg = aetherrv_derive::togo::Track::default();
     let out: std::collections::HashMap<String, Value> = aetherrv_derive::derive_to_go(&s, &mut avg, 100.0).into_iter().collect();
     assert_eq!((out["energy.battery.to_go_s"].clone(), out["energy.battery.to_go_dir"].clone()), (Value::Null, Value::Null));
     assert_eq!(out["energy.battery.left_ah"], json!(1855.4), "the charge figures are still published");
@@ -203,7 +203,7 @@ fn the_bank_on_the_shunt_while_the_cerbo_is_connected_else_the_batteries() {
             {"kind": "monitor", "Soc": 98.45999908447266, "ConsumedAmphours": -30.5, "Settings/Battery/Capacity": 1840},
             {"kind": "bms", "Soc": 100.0, "ConsumedAmphours": null}])),
     ]);
-    let mut avg = aetherrv_derive::togo::Avg::default();
+    let mut avg = aetherrv_derive::togo::Track::default();
     let out: std::collections::HashMap<String, Value> = aetherrv_derive::derive_to_go(&s, &mut avg, 100.0).into_iter().collect();
     assert_eq!(out["energy.bank.basis"], json!("shunt"));
     assert_eq!(out["energy.bank.soc"], json!(98.46));
@@ -213,6 +213,17 @@ fn the_bank_on_the_shunt_while_the_cerbo_is_connected_else_the_batteries() {
     assert_eq!((out["energy.battery.to_go_s"].clone(), out["energy.battery.to_go_dir"].clone()), (json!(2580), json!("full")));
     assert_eq!((out["energy.battery.left_ah"].clone(), out["energy.battery.to_full_ah"].clone()), (json!(1855.4), json!(0.0)),
         "the batteries' own figures are still published, unchanged");
+    // the shunt's readings frozen for over 5 minutes with the Cerbo still connected (a device gone from its VE.Can):
+    // the batteries' figures; a new reading brings the shunt back
+    let out: std::collections::HashMap<String, Value> =
+        aetherrv_derive::derive_to_go(&s, &mut avg, 100.0 + aetherrv_derive::togo::SHUNT_STALE_S + 1.0).into_iter().collect();
+    assert_eq!(out["energy.bank.basis"], json!("batteries"));
+    s.update([("victron.batteries", json!([
+        {"kind": "monitor", "Soc": 98.47, "ConsumedAmphours": -30.3, "Settings/Battery/Capacity": 1840},
+        {"kind": "bms", "Soc": 100.0, "ConsumedAmphours": null}]))]);
+    let out: std::collections::HashMap<String, Value> =
+        aetherrv_derive::derive_to_go(&s, &mut avg, 100.0 + aetherrv_derive::togo::SHUNT_STALE_S + 2.0).into_iter().collect();
+    assert_eq!((out["energy.bank.basis"].clone(), out["energy.bank.to_full_ah"].clone()), (json!("shunt"), json!(30.3)));
     // the Cerbo gone (its last values linger): the batteries' figures, and no headline SoC from derive
     s.update([("victron.connected", json!(false))]);
     let out: std::collections::HashMap<String, Value> = aetherrv_derive::derive_to_go(&s, &mut avg, 101.0).into_iter().collect();
@@ -223,7 +234,7 @@ fn the_bank_on_the_shunt_while_the_cerbo_is_connected_else_the_batteries() {
     // the shunt without its capacity setting: the batteries too; nothing at all: nulls
     s.update([("victron.connected", json!(true)),
         ("victron.batteries", json!([{"kind": "monitor", "Soc": 98.4, "ConsumedAmphours": -30.5}]))]);
-    assert_eq!(aetherrv_derive::bank(&s).unwrap().basis, "batteries");
+    assert_eq!(aetherrv_derive::bank(&s, true).unwrap().basis, "batteries");
     let empty = StateStore::new();
     let out: std::collections::HashMap<String, Value> = aetherrv_derive::derive_to_go(&empty, &mut avg, 102.0).into_iter().collect();
     assert_eq!((out["energy.bank.basis"].clone(), out["energy.bank.left_ah"].clone()), (Value::Null, Value::Null));

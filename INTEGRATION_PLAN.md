@@ -1352,8 +1352,10 @@ bank's capacity, its knee and AetherRV's cell lines on the van remain unmeasured
 **The Energy figures on the shunt (owner: "Build it, deploy on a later yes").** The pending §58 switch, its two
 conditions met by the recharge: the shunt synced at the real end and its count matched the current. Derive now
 publishes the bank's figures as `energy.bank.basis` ("shunt" / "batteries"), `.soc`, `.left_ah`, `.to_full_ah`,
-`.capacity_ah`: the shunt's (its SoC; capacity + consumed Ah; −consumed) while the Cerbo is connected and the shunt
-reports all three, else the batteries' own as before. The time to go counts on them. The Energy card's headline,
+`.capacity_ah`: the shunt's (its SoC; capacity + consumed Ah; −consumed) while the Cerbo is connected, the shunt
+reports all three and its readings are live (its row unchanged for 5 min reads as gone: a device dropped from the
+Cerbo's VE.Can can leave its last values behind; over the burndown's three days they never held still for more than
+26 s), else the batteries' own as before. The time to go counts on them. The Energy card's headline,
 its "Ah left / capacity" line and the 3D bank's head show them ("1810 / 1840 Ah (shunt)"); with derive down or the
 Cerbo gone they fall back to the batteries' figures. The batteries' own `energy.battery.left_ah` / `.to_full_ah` /
 `.soc_min` / `.soc_max` keep their meaning (history and the burndown tools read them), and each battery's own figures

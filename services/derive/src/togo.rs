@@ -7,7 +7,8 @@
 //! * **The Lynx Shunt first** (owner, 2026-12-01, after the burndown: it synced to 100 % 1.1 Ah before the real end
 //!   of the charge and its count matched the current to 0.1 % over 1,558 Ah, while the batteries' own SoC read 100 %
 //!   54–104 Ah early and their count ran 3.7 % fast): Ah left = its capacity + its consumed Ah (≤ 0), Ah to full =
-//!   −consumed ([`from_shunt`]), the headline its own SoC. Only while the Cerbo is connected.
+//!   −consumed ([`from_shunt`]), the headline its own SoC. Only while the Cerbo is connected and the shunt's own
+//!   readings are live ([`Liveness`]: a device gone from the Cerbo can leave its last values behind).
 //! * **Else the batteries themselves** ([`bank_ah`]): Ah left is the sum of each battery's own remaining Ah
 //!   (Bluetooth, `batteries.ble`); Ah to full each battery's remaining Ah to its own 100 % SoC,
 //!   `remaining × (100 / SoC − 1)` (their SoC says "full" at about 450 Ah, not the nominal 460, so a constant would
@@ -84,6 +85,41 @@ pub fn soc_range(rows: &[Value]) -> Option<(f64, f64)> {
         .filter_map(|r| r.get("soc").and_then(Value::as_f64))
         .collect();
     (!socs.is_empty()).then(|| (socs.iter().copied().fold(f64::INFINITY, f64::min), socs.iter().copied().fold(f64::NEG_INFINITY, f64::max)))
+}
+
+/// After this long (s) with the shunt's row in `victron.batteries` unchanged, its figures are taken as gone (a device
+/// that drops off the Cerbo's VE.Can can leave its last values behind while the Cerbo stays connected). Over three
+/// days of the burndown's record (2 s samples, Float included) the shunt's voltage, current, consumed Ah and SoC never
+/// stayed the same for more than 26 s.
+pub const SHUNT_STALE_S: f64 = 300.0;
+
+/// Whether the shunt's readings are live: when its row last changed ([`SHUNT_STALE_S`]).
+#[derive(Debug, Default, Clone)]
+pub struct Liveness {
+    last: Option<Value>,
+    since: f64,
+}
+
+impl Liveness {
+    /// The shunt's row now (`None` when absent); true while it changed within [`SHUNT_STALE_S`].
+    pub fn tick(&mut self, row: Option<&Value>, now: f64) -> bool {
+        let Some(r) = row else {
+            self.last = None;
+            return false;
+        };
+        if self.last.as_ref() != Some(r) {
+            self.last = Some(r.clone());
+            self.since = now;
+        }
+        now - self.since <= SHUNT_STALE_S
+    }
+}
+
+/// What the time to go keeps between loop steps: the current's average and the shunt's liveness.
+#[derive(Debug, Default, Clone)]
+pub struct Track {
+    pub avg: Avg,
+    pub shunt: Liveness,
 }
 
 /// The time-weighted average of the bank current.
@@ -182,6 +218,19 @@ mod tests {
         let odd = from_shunt(Some(101.0), Some(2.0), Some(1840.0)).unwrap();
         assert_eq!((odd.soc, odd.left_ah, odd.to_full_ah), (Some(100.0), 1840.0, 0.0));
         assert_eq!(from_shunt(Some(0.0), Some(-1900.0), Some(1840.0)).unwrap().left_ah, 0.0);
+    }
+
+    #[test]
+    fn the_shunt_is_live_while_its_row_changes() {
+        let mut l = Liveness::default();
+        let a = json!({"kind": "monitor", "Soc": 100.0, "Dc/0/Current": -0.1});
+        let b = json!({"kind": "monitor", "Soc": 100.0, "Dc/0/Current": 0.0});
+        assert!(l.tick(Some(&a), 1000.0), "a first reading is live");
+        assert!(l.tick(Some(&a), 1000.0 + SHUNT_STALE_S), "unchanged, up to the limit");
+        assert!(!l.tick(Some(&a), 1001.0 + SHUNT_STALE_S), "frozen: gone");
+        assert!(l.tick(Some(&b), 1002.0 + SHUNT_STALE_S), "a change: live again");
+        assert!(!l.tick(None, 1003.0 + SHUNT_STALE_S), "no row");
+        assert!(l.tick(Some(&b), 1004.0 + SHUNT_STALE_S), "back: live from now");
     }
 
     #[test]

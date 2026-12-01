@@ -48,9 +48,10 @@ pub const ENERGY_INPUTS: [&str; 12] = [
     "victron.connected",
 ];
 
-/// The bank's figures ([`togo::Bank`]): the Lynx Shunt's while the Cerbo is connected and the shunt reports its SoC,
-/// consumed Ah and capacity; else the batteries' own; `None` with neither.
-pub fn bank(state: &dyn StateView) -> Option<togo::Bank> {
+/// The bank's figures ([`togo::Bank`]): the Lynx Shunt's while the Cerbo is connected, the shunt's readings are live
+/// (`shunt_live`, [`togo::Liveness`]) and it reports its SoC, consumed Ah and capacity; else the batteries' own;
+/// `None` with neither.
+pub fn bank(state: &dyn StateView, shunt_live: bool) -> Option<togo::Bank> {
     let rows = match state.get("batteries.ble") {
         Some(Value::Array(r)) => r,
         _ => vec![],
@@ -58,7 +59,7 @@ pub fn bank(state: &dyn StateView) -> Option<togo::Bank> {
     let monitor = state.get("victron.batteries");
     let field = |f: &str| shunt_field(monitor.as_ref(), f);
     let connected = state.get("victron.connected").and_then(|v| v.as_bool()) != Some(false);
-    connected
+    (connected && shunt_live)
         .then(|| togo::from_shunt(field("Soc"), field("ConsumedAmphours"), field("Settings/Battery/Capacity")))
         .flatten()
         .or_else(|| {
@@ -72,7 +73,8 @@ pub fn bank(state: &dyn StateView) -> Option<togo::Bank> {
 /// Also the bank's figures for the Energy headline, `energy.bank.basis` ("shunt" / "batteries"), `.soc` (the shunt's;
 /// null on the batteries' basis), `.left_ah`, `.to_full_ah`, `.capacity_ah` (the shunt's setting), and, unchanged,
 /// the batteries' own `energy.battery.left_ah` / `.to_full_ah` / `.soc_min` / `.soc_max` (history keeps those).
-pub fn derive_to_go(state: &dyn StateView, avg: &mut togo::Avg, now: f64) -> Vec<(String, Value)> {
+pub fn derive_to_go(state: &dyn StateView, track: &mut togo::Track, now: f64) -> Vec<(String, Value)> {
+    let avg = &mut track.avg;
     let num = |k: &str| state.get(k).and_then(|v| v.as_f64());
     let amps = num("victron.battery.current").or_else(|| num("batteries.ble.current"));
     let a = match amps {
@@ -87,7 +89,11 @@ pub fn derive_to_go(state: &dyn StateView, avg: &mut togo::Avg, now: f64) -> Vec
         _ => vec![],
     };
     let ah = togo::bank_ah(&rows);
-    let b = bank(state);
+    let monitor = state.get("victron.batteries").and_then(|l| match l {
+        Value::Array(list) => list.into_iter().find(|b| b.get("kind").and_then(Value::as_str) == Some("monitor")),
+        _ => None,
+    });
+    let b = bank(state, track.shunt.tick(monitor.as_ref(), now));
     let holding = togo::charger_holding(num("victron.vebus.state"));
     let (secs, dir) = togo::to_go(a, b.map(|b| (b.left_ah, b.to_full_ah)), num("victron.battery.ttg"), holding);
     let r1 = |x: f64| aetherrv_core::num::round(x, 1);
@@ -250,10 +256,10 @@ pub async fn run(cfg: Cfg, opts: Options) -> anyhow::Result<()> {
     {
         let (st, view) = (state.clone(), view.clone());
         tokio::spawn(async move {
-            let mut avg = togo::Avg::default();
+            let mut track = togo::Track::default();
             loop {
                 let mut out = derive_energy(&*view);
-                out.extend(derive_to_go(&*view, &mut avg, aetherrv_core::clock::boottime_s()));
+                out.extend(derive_to_go(&*view, &mut track, aetherrv_core::clock::boottime_s()));
                 out.extend(derive_battery_log(&*view));
                 st.update(out);
                 tokio::time::sleep(opts.energy_period).await;
