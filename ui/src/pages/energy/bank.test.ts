@@ -42,6 +42,22 @@ describe("battery bank", () => {
     expect(headView(getter({})).line2).toBe("0 of 0 batteries via Bluetooth");
   });
 
+  it("the header on the Lynx Shunt's figures (owner, 2026-12-01), the batteries' without them", () => {
+    const shunt = { "batteries.ble": [A, B, C], "victron.battery.voltage": 13.86, "victron.battery.current": 42.3,
+      "victron.battery.soc": 98.46, "energy.bank.basis": "shunt", "energy.bank.soc": 98.46, "energy.bank.left_ah": 1809.5,
+      "energy.bank.capacity_ah": 1840 };
+    const v = headView(getter(shunt));
+    expect(v.pct).toBe(98.46);
+    expect(v.pctTitle).toBe("Lynx Shunt: synced to 100 % at the end of each full charge");
+    expect(v.line2).toBe("1810 / 1840 Ah (shunt) · 2 of 3 batteries via Bluetooth");
+    // the batteries' basis (the Cerbo gone): their own Ah ÷ capacity, as before
+    const b = headView(getter({ ...shunt, "energy.bank.basis": "batteries", "energy.bank.soc": null, "energy.bank.capacity_ah": null }));
+    expect(b.pct).toBeCloseTo(89.17, 2);
+    expect(b.line2).toBe("410 / 1380 Ah · 2 of 3 batteries via Bluetooth");
+    // derive down (no energy.bank keys at all): the same
+    expect(headView(getter({ "batteries.ble": [A, B, C], "victron.battery.soc": 98.46 })).pct).toBeCloseTo(89.17, 2);
+  });
+
   it("cell tiles: spread, warning over 50 mV, the coldest temperature below 40 °F", () => {
     const t = cellTiles([A, B, C], 14);
     expect(t[1]).toEqual(["VDIFF", "0.028 V", "", ""]);

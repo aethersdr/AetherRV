@@ -24,7 +24,7 @@ if (typeof window !== "undefined" && import.meta.env.MODE !== "test") {
 // the GPU process.) Once it has failed, or a context was lost, the SVG scene is used for the rest of the session.
 let glFailed = false;
 
-const KEYS = ["batteries.ble", "batteries.ble.current", "victron.battery.current", "victron.battery.soc"];
+const KEYS = ["batteries.ble", "batteries.ble.current", "victron.battery.current", "victron.battery.soc", "energy.bank.basis", "energy.bank.soc"];
 // sparkline coordinates as the SVG scene draws them, for a battery centred at x = 78 (0 … 112 wide)
 const SPARK_CX = 78, SPARK_VB = `0 ${BS.h - 34} 112 34`;
 

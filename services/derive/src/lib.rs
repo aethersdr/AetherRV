@@ -2,7 +2,8 @@
 //!
 //! * energy (`src/aetherrv/energy.py`, every 1 s): `energy.alternator.power`, `energy.alternator.source`,
 //!   `energy.dc.load` (the logic is `proto_n2k::energy::derive`), `energy.dc.load_a`, the time to go
-//!   `energy.battery.to_go_s` / `.to_go_dir` ([`togo`]), and the battery records for history
+//!   `energy.battery.to_go_s` / `.to_go_dir` ([`togo`]), the bank's figures for the Energy headline
+//!   (`energy.bank.*`, the Lynx Shunt's, else the batteries': [`bank`]), and the battery records for history
 //!   ([`derive_battery_log`]).
 //! * the cabin average (`aetherrv_core::climate`, every 2 s), only with `[climate] cabin_source = "average"`:
 //!   `climate.cabin.temp`, `.humidity`, `.source`, `.front_temp` (front Ruuvi), `.rear_ruuvi_temp` (rear Ruuvi),
@@ -32,7 +33,7 @@ pub const REAR_STALE: f64 = climate::MCS7_STALE;
 pub const CABIN_INPUTS: [&str; 9] = climate::INPUTS;
 
 /// What the energy figures read (from `batteries.ble` on, for the time to go, [`togo`], and its records).
-pub const ENERGY_INPUTS: [&str; 11] = [
+pub const ENERGY_INPUTS: [&str; 12] = [
     "victron.alternator.power",
     "alternator.power",
     "victron.dc.load",
@@ -44,11 +45,33 @@ pub const ENERGY_INPUTS: [&str; 11] = [
     "victron.battery.ttg",
     "victron.vebus.state",
     "victron.batteries",
+    "victron.connected",
 ];
 
+/// The bank's figures ([`togo::Bank`]): the Lynx Shunt's while the Cerbo is connected and the shunt reports its SoC,
+/// consumed Ah and capacity; else the batteries' own; `None` with neither.
+pub fn bank(state: &dyn StateView) -> Option<togo::Bank> {
+    let rows = match state.get("batteries.ble") {
+        Some(Value::Array(r)) => r,
+        _ => vec![],
+    };
+    let monitor = state.get("victron.batteries");
+    let field = |f: &str| shunt_field(monitor.as_ref(), f);
+    let connected = state.get("victron.connected").and_then(|v| v.as_bool()) != Some(false);
+    connected
+        .then(|| togo::from_shunt(field("Soc"), field("ConsumedAmphours"), field("Settings/Battery/Capacity")))
+        .flatten()
+        .or_else(|| {
+            togo::bank_ah(&rows).map(|(left_ah, to_full_ah)| togo::Bank { basis: "batteries", soc: None, left_ah, to_full_ah, capacity_ah: None })
+        })
+}
+
 /// `energy.battery.to_go_s` / `energy.battery.to_go_dir` for one loop step: the bank current (the shunt's, else the
-/// batteries' sum) into the running average, then [`togo::to_go`]; nothing while the MultiPlus holds the bank in
-/// Float or Storage (the average keeps running). No current at all clears the average.
+/// batteries' sum) into the running average, then [`togo::to_go`] on the bank's Ah ([`bank`]); nothing while the
+/// MultiPlus holds the bank in Float or Storage (the average keeps running). No current at all clears the average.
+/// Also the bank's figures for the Energy headline, `energy.bank.basis` ("shunt" / "batteries"), `.soc` (the shunt's;
+/// null on the batteries' basis), `.left_ah`, `.to_full_ah`, `.capacity_ah` (the shunt's setting), and, unchanged,
+/// the batteries' own `energy.battery.left_ah` / `.to_full_ah` / `.soc_min` / `.soc_max` (history keeps those).
 pub fn derive_to_go(state: &dyn StateView, avg: &mut togo::Avg, now: f64) -> Vec<(String, Value)> {
     let num = |k: &str| state.get(k).and_then(|v| v.as_f64());
     let amps = num("victron.battery.current").or_else(|| num("batteries.ble.current"));
@@ -64,8 +87,10 @@ pub fn derive_to_go(state: &dyn StateView, avg: &mut togo::Avg, now: f64) -> Vec
         _ => vec![],
     };
     let ah = togo::bank_ah(&rows);
+    let b = bank(state);
     let holding = togo::charger_holding(num("victron.vebus.state"));
-    let (secs, dir) = togo::to_go(a, ah, num("victron.battery.ttg"), holding);
+    let (secs, dir) = togo::to_go(a, b.map(|b| (b.left_ah, b.to_full_ah)), num("victron.battery.ttg"), holding);
+    let r1 = |x: f64| aetherrv_core::num::round(x, 1);
     let socs = togo::soc_range(&rows);
     // also recorded by history (owner, 2026-11-27): to learn this van's end-of-charge taper from its own charges
     vec![
@@ -75,6 +100,11 @@ pub fn derive_to_go(state: &dyn StateView, avg: &mut togo::Avg, now: f64) -> Vec
         ("energy.battery.to_full_ah".into(), jof(ah.map(|x| aetherrv_core::num::round(x.1, 1)))),
         ("energy.battery.soc_min".into(), jof(socs.map(|x| x.0))),
         ("energy.battery.soc_max".into(), jof(socs.map(|x| x.1))),
+        ("energy.bank.basis".into(), b.map_or(Value::Null, |b| json!(b.basis))),
+        ("energy.bank.soc".into(), jof(b.and_then(|b| b.soc).map(|x| aetherrv_core::num::round(x, 2)))),
+        ("energy.bank.left_ah".into(), jof(b.map(|b| r1(b.left_ah)))),
+        ("energy.bank.to_full_ah".into(), jof(b.map(|b| r1(b.to_full_ah)))),
+        ("energy.bank.capacity_ah".into(), jof(b.and_then(|b| b.capacity_ah))),
     ]
 }
 

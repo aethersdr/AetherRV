@@ -3,12 +3,15 @@
 //! `"full"` while charging, null at rest or when unknown).
 //!
 //! The Cerbo's own TimeToGo is no use here: Venus OS computes it only while discharging, and on the van the Lynx
-//! Shunt's was null even then (its capacity is set, 1840 Ah; its SoC had drifted from the batteries'). So it is
-//! computed from the batteries themselves:
-//! * **Ah left**: the sum of each battery's own remaining Ah (Bluetooth, `batteries.ble`).
-//! * **Ah to full**: each battery's remaining Ah to its own 100 % SoC, `remaining × (100 / SoC − 1)`. Their SoC says
-//!   "full" at about 450 Ah, not the nominal 460, so a constant would overstate it and never reach 0.
-//! * A battery not reporting is filled in at the average of those that are (as the Energy headline does).
+//! Shunt's was null even then. So it is computed here, from the bank's Ah ([`Bank`]):
+//! * **The Lynx Shunt first** (owner, 2026-12-01, after the burndown: it synced to 100 % 1.1 Ah before the real end
+//!   of the charge and its count matched the current to 0.1 % over 1,558 Ah, while the batteries' own SoC read 100 %
+//!   54–104 Ah early and their count ran 3.7 % fast): Ah left = its capacity + its consumed Ah (≤ 0), Ah to full =
+//!   −consumed ([`from_shunt`]), the headline its own SoC. Only while the Cerbo is connected.
+//! * **Else the batteries themselves** ([`bank_ah`]): Ah left is the sum of each battery's own remaining Ah
+//!   (Bluetooth, `batteries.ble`); Ah to full each battery's remaining Ah to its own 100 % SoC,
+//!   `remaining × (100 / SoC − 1)` (their SoC says "full" at about 450 Ah, not the nominal 460, so a constant would
+//!   overstate it and never reach 0); a battery not reporting is filled in at the average of those that are.
 //! * **Current**: the shunt's bank current (`victron.battery.current`, else the batteries' sum) averaged over
 //!   [`AVG_S`] seconds, weighted by time, as a battery monitor's time-to-go does; the average restarts when the
 //!   current changes direction, so a load switching on mid-charge doesn't show an absurd time.
@@ -26,6 +29,30 @@ pub const AVG_S: f64 = 180.0;
 pub const DEADBAND_A: f64 = 1.0;
 /// Under this much left to charge (Ah) the bank is full: nothing to count down.
 pub const FULL_AH: f64 = 0.5;
+
+/// The bank's figures for the Energy headline and the time to go: from the Lynx Shunt ([`from_shunt`]) or from the
+/// batteries ([`bank_ah`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Bank {
+    /// "shunt" or "batteries".
+    pub basis: &'static str,
+    /// The headline % (the shunt's own SoC); `None` on the batteries' basis (the panel works theirs out).
+    pub soc: Option<f64>,
+    pub left_ah: f64,
+    pub to_full_ah: f64,
+    /// The shunt's capacity setting; `None` on the batteries' basis.
+    pub capacity_ah: Option<f64>,
+}
+
+/// The bank from the Lynx Shunt: its SoC, consumed Ah (0 at full, negative below) and capacity setting; `None`
+/// unless all three are there and the capacity is set. A consumed count above 0 (never seen) reads as full.
+pub fn from_shunt(soc: Option<f64>, consumed: Option<f64>, capacity: Option<f64>) -> Option<Bank> {
+    let (soc, consumed, cap) = (soc?, consumed?, capacity?);
+    (cap > 0.0).then(|| {
+        let used = (-consumed).clamp(0.0, cap);
+        Bank { basis: "shunt", soc: Some(soc.clamp(0.0, 100.0)), left_ah: cap - used, to_full_ah: used, capacity_ah: Some(cap) }
+    })
+}
 
 /// (Ah left, Ah to full) of the whole bank, from the `batteries.ble` rows; `None` with no battery reporting.
 pub fn bank_ah(rows: &[Value]) -> Option<(f64, f64)> {
@@ -137,6 +164,24 @@ mod tests {
         assert_eq!(bank_ah(&[row(true, 451.0, 100.0)]).unwrap().1, 0.0);
         assert_eq!(soc_range(&rows), Some((85.0, 99.0)));
         assert_eq!(soc_range(&[row(false, 1.0, 50.0)]), None, "only batteries reporting");
+    }
+
+    #[test]
+    fn the_shunts_count() {
+        // the van in the burndown's recharge: 98.46 %, 30.5 Ah to put back of 1840
+        let b = from_shunt(Some(98.46), Some(-30.5), Some(1840.0)).unwrap();
+        assert_eq!((b.basis, b.soc, b.left_ah, b.to_full_ah, b.capacity_ah), ("shunt", Some(98.46), 1809.5, 30.5, Some(1840.0)));
+        // synced: full
+        assert_eq!(from_shunt(Some(100.0), Some(0.0), Some(1840.0)).unwrap().to_full_ah, 0.0);
+        // anything missing, or no capacity set: not the shunt
+        assert!(from_shunt(None, Some(-1.0), Some(1840.0)).is_none());
+        assert!(from_shunt(Some(50.0), None, Some(1840.0)).is_none());
+        assert!(from_shunt(Some(50.0), Some(-1.0), None).is_none());
+        assert!(from_shunt(Some(50.0), Some(-1.0), Some(0.0)).is_none());
+        // out of range counts are clamped, never a negative Ah
+        let odd = from_shunt(Some(101.0), Some(2.0), Some(1840.0)).unwrap();
+        assert_eq!((odd.soc, odd.left_ah, odd.to_full_ah), (Some(100.0), 1840.0, 0.0));
+        assert_eq!(from_shunt(Some(0.0), Some(-1900.0), Some(1840.0)).unwrap().left_ah, 0.0);
     }
 
     #[test]

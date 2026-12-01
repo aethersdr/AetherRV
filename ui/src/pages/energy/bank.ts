@@ -20,7 +20,8 @@ export function battPct(b: Ble | undefined): number | null {
   return b.remaining_ah != null ? b.remaining_ah / BATT_AH * 100 : b.soc ?? null;
 }
 
-/** The headline: available Ah ÷ capacity of the batteries reporting it; the shunt's SoC as the fallback. */
+/** The batteries' own headline: available Ah ÷ capacity of the batteries reporting it; the shunt's SoC as the
+ *  fallback. Only when derive has no shunt figures ([`headView`]). */
 export function bankPct(ble: readonly Ble[], shuntSoc: number | null | undefined): number | null {
   const withAh = ble.filter(b => b.ok && b.remaining_ah != null);
   if (withAh.length) return withAh.reduce((a, b) => a + b.remaining_ah!, 0) / (BATT_AH * withAh.length) * 100;
@@ -39,7 +40,8 @@ export function bankState(bp: number | null | undefined, vebus?: number | null):
 }
 
 export interface HeadView { pct: number | null; pctTitle: string; st: readonly [string, string, string]; line1: string; line2: string }
-/** The time to go (derive: `energy.battery.to_go_*`, the batteries' own Ah over the averaged bank current), shown only
+/** The time to go (derive: `energy.battery.to_go_*`, the bank's Ah, the shunt's or else the batteries', over the
+ *  averaged bank current), shown only
  *  when it agrees with the Charging / Discharging label: " · 2 h 42 m to full" or " · 3 d to go"; nothing at rest or
  *  in Float / Storage. */
 export function toGoText(get: <T>(k: string) => T | undefined): string {
@@ -59,16 +61,35 @@ export function chargePhase(vebus: number | null | undefined, mppt: number | nul
   return ph(vebus, VEBUS_STATE) || ph(mppt, MPPT_STATE);
 }
 
+/** The keys [`headView`] reads (a component selecting it must subscribe to all of them). */
+export const HEAD_KEYS = ["batteries.ble", "victron.battery.soc", "victron.battery.power", "victron.battery.voltage",
+  "victron.battery.current", "energy.battery.to_go_s", "energy.battery.to_go_dir", "victron.vebus.state", "victron.mppt.state",
+  "energy.bank.basis", "energy.bank.soc", "energy.bank.left_ah", "energy.bank.capacity_ah"];
+
+/** The card's header. The headline %, Ah left and the time to go are the Lynx Shunt's (owner, 2026-12-01, after the
+ *  burndown: it syncs to 100 % at the real end of each charge and counts true; the batteries' own SoC read 100 %
+ *  54–104 Ah early): derive's `energy.bank.*` on the "shunt" basis. Without them (the Cerbo gone, or derive down) the
+ *  batteries' own figures as before. Each battery's own figures stay in the table and the 3D bank. */
 export function headView(get: <T>(k: string) => T | undefined): HeadView {
   const ble = get<Ble[]>("batteries.ble") || [], ok = ble.filter(b => b.ok);
+  const bt = `${ok.length} of ${ble.length} batteries via Bluetooth`;
+  const common = {
+    st: bankState(get<number | null>("victron.battery.power"), get<number | null>("victron.vebus.state")),
+    line1: `${num(get("victron.battery.voltage"), 2)} V · ${num(get("victron.battery.current"), 1)} A${toGoText(get)}`,
+  };
+  const soc = get<number | null>("energy.bank.soc"), left = get<number | null>("energy.bank.left_ah");
+  const cap = get<number | null>("energy.bank.capacity_ah");
+  if (get<string | null>("energy.bank.basis") === "shunt" && soc != null) {
+    return { ...common, pct: soc, pctTitle: "Lynx Shunt: synced to 100 % at the end of each full charge",
+      line2: `${left == null || cap == null ? "" : `${Math.round(left)} / ${Math.round(cap)} Ah (shunt) · `}${bt}` };
+  }
   const withAh = ok.filter(b => b.remaining_ah != null);
   const rem = ok.length ? ok.reduce((a, b) => a + (b.remaining_ah || 0), 0) : null;
   return {
+    ...common,
     pct: bankPct(ble, get<number | null>("victron.battery.soc")),
     pctTitle: withAh.length ? `${withAh.length} batteries: available Ah ÷ ${BATT_AH * withAh.length} Ah` : "Lynx shunt SoC",
-    st: bankState(get<number | null>("victron.battery.power"), get<number | null>("victron.vebus.state")),
-    line1: `${num(get("victron.battery.voltage"), 2)} V · ${num(get("victron.battery.current"), 1)} A${toGoText(get)}`,
-    line2: `${rem == null ? "" : `${Math.round(rem)} / ${BATT_AH * ble.length} Ah · `}${ok.length} of ${ble.length} batteries via Bluetooth`,
+    line2: `${rem == null ? "" : `${Math.round(rem)} / ${BATT_AH * ble.length} Ah · `}${bt}`,
   };
 }
 

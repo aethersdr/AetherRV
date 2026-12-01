@@ -115,6 +115,24 @@ test("the battery card, tiles, controls and chart show the state", async ({ page
   await page.screenshot({ path: `${OUT}/react-energy-fixture.png` });
 });
 
+test("the headline is the Lynx Shunt's when derive has its figures (owner, 2026-12-01)", async ({ page }) => {
+  // the van in the burndown's recharge: the shunt 98.46 % with 30.5 Ah to put back; the batteries' own figures differ
+  const gw = await stubGateway(page, { state: { ...STATE, "energy.bank.basis": "shunt", "energy.bank.soc": 98.46,
+    "energy.bank.left_ah": 1809.5, "energy.bank.to_full_ah": 30.5, "energy.bank.capacity_ah": 1840 } });
+  await page.goto("/?bench=1#energy");
+  const card = page.locator("#batt-card");
+  await expect(card.locator(".bc-soc")).toHaveText("98.5%");
+  await expect(card.locator(".bc-soc")).toHaveAttribute("title", /Lynx Shunt/);
+  await expect(card).toContainText("1810 / 1840 Ah (shunt) · 2 of 3 batteries via Bluetooth");
+  await in3D(page);
+  await expect(page.locator(".bank3d .b3-head")).toHaveText("98.5% bank +4.5 A");
+  await expect(page.locator(".bank3d .b3-pct")).toHaveText(["89.2%", "12.1%", "—"]);   // each battery: its own
+  // the Cerbo gone: derive falls back to the batteries, and so does the card
+  gw.send({ type: "delta", data: { "energy.bank.basis": "batteries", "energy.bank.soc": null, "energy.bank.capacity_ah": null } });
+  await expect(card.locator(".bc-soc")).toHaveText("50.6%");
+  await expect(page.locator(".bank3d .b3-head")).toHaveText("50.6% bank +4.5 A");
+});
+
 test("Float: the card says what the MultiPlus is doing, with no time to go (owner, 2026-11-28)", async ({ page }) => {
   // the van after a full charge: the loads cycle a few watts either way while the MultiPlus floats
   await stubGateway(page, { state: { ...STATE, "victron.vebus.state": 5, "victron.battery.power": -12, "victron.battery.current": -0.9,

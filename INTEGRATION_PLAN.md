@@ -1339,7 +1339,25 @@ sensors. No battery came near the full-charge cut-off: the highest battery 13.93
 sample at ≥ 13.95 V with under 3.6 A in; no charge switch opened. Current sharing in the taper (20 A in): 2.0 / 3.7 /
 11.7 / 3.9 A (354, with the lowest cells, took the most). Cell spreads at the end of Absorption 38 / 21 / 29 / 59 mV;
 battery 401's grew 32 → 63 mV during Absorption (its cell 2 lagging at 3.44 V while cell 4 reached 3.50 V), which
-raised AetherRV's "cells out of balance" warning (> 50 mV) at 23:35.
+raised AetherRV's "cells out of balance" warning (> 50 mV) at 23:35; it cleared in Float at 00:22.
+
+**After the test (2026-12-01, owner).** The recorder unit was stopped, disabled and removed (the unit file deleted,
+daemon-reload, no other service touched; its data stays on the van and in a private copy). The Lynx Shunt's charge
+efficiency went 98 → 99 % (its maximum; at or under the measured 99.4 %, so drift between syncs reads low), written
+through the Cerbo and read back; its capacity (1840 Ah), tail (1.0 %), charged voltage (13.70 V) and Peukert (1.01)
+stay: the sync is confirmed and the capacity wasn't measured. AetherRV's lines stay as they are for the same reason.
+The MultiPlus's own low-battery cut-off stays as it is and there is no second run (owner: "Leave it as is"), so the
+bank's capacity, its knee and AetherRV's cell lines on the van remain unmeasured.
+
+**The Energy figures on the shunt (owner: "Build it, deploy on a later yes").** The pending §58 switch, its two
+conditions met by the recharge: the shunt synced at the real end and its count matched the current. Derive now
+publishes the bank's figures as `energy.bank.basis` ("shunt" / "batteries"), `.soc`, `.left_ah`, `.to_full_ah`,
+`.capacity_ah`: the shunt's (its SoC; capacity + consumed Ah; −consumed) while the Cerbo is connected and the shunt
+reports all three, else the batteries' own as before. The time to go counts on them. The Energy card's headline,
+its "Ah left / capacity" line and the 3D bank's head show them ("1810 / 1840 Ah (shunt)"); with derive down or the
+Cerbo gone they fall back to the batteries' figures. The batteries' own `energy.battery.left_ah` / `.to_full_ah` /
+`.soc_min` / `.soc_max` keep their meaning (history and the burndown tools read them), and each battery's own figures
+stay in the table and the 3D blocks.
 
 ## 61. The Starlink on a relay (2026-11-28, owner)
 
