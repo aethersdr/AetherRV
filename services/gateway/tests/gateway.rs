@@ -48,6 +48,7 @@ fn app(dir: &std::path::Path, admin: Arc<FakeAdmin>, cmds: Arc<FakeCmds>) -> Arc
         history_db: dir.join("h.sqlite3"),
         weather_sock: dir.join("weather.sock"),
         coalesce: Duration::from_millis(33),
+        https_port: None,
     })
 }
 

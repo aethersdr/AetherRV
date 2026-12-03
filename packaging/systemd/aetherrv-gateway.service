@@ -1,5 +1,5 @@
 [Unit]
-Description=AetherRV HTTP + WebSocket for the UI
+Description=AetherRV HTTP(S) + WebSocket for the UI
 PartOf=aetherrv.target
 # Wants, not Requires: a broker restart must not stop this service (it rides it out).
 Wants=aetherrv-bus.service
@@ -13,6 +13,8 @@ NotifyAccess=main
 User=aetherrv
 Group=aetherrv
 ExecStart=/opt/aetherrv-rs/bin/aetherrv-gateway -c /etc/aetherrv/aetherrv.toml
+# re-reads the HTTPS certificate ([web] tls_cert/tls_key); it also notices new files by itself within a minute
+ExecReload=/bin/kill -HUP $MAINPID
 Restart=always
 RestartSec=1
 StateDirectory=aetherrv
@@ -25,7 +27,9 @@ ProtectKernelModules=yes
 ProtectControlGroups=yes
 LockPersonality=yes
 MemoryDenyWriteExecute=yes
-CapabilityBoundingSet=
+# [web] https_port 443 as the aetherrv user; nothing else
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+AmbientCapabilities=CAP_NET_BIND_SERVICE
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_CAN AF_NETLINK
 WatchdogSec=10
 PrivateDevices=yes

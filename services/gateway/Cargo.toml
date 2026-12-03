@@ -23,6 +23,9 @@ hyper-util.workspace = true
 http-body-util.workspace = true
 tower.workspace = true
 bytes.workspace = true
+# no default features: rustls's default "prefer-post-quantum" would change every TLS client in the workspace
+# (the Cerbo, the Peplink); the gateway's server takes the client's group order anyway (tls.rs)
+tokio-rustls = { version = "0.26", default-features = false, features = ["aws-lc-rs", "logging"] }
 
 [dev-dependencies]
 tower.workspace = true

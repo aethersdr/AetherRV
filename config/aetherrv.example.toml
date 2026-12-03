@@ -19,8 +19,14 @@ retention_days = 30
 # (the Espar's diagnostics are logged the same way while the heater is awake)
 
 [web]
-host = "0.0.0.0"
+host = "0.0.0.0"       # plain HTTP; "127.0.0.1" (the touchscreen only) once HTTPS works for every other browser
 port = 8080
+# HTTPS with this console's own Tailscale certificate, for its <name>.<tailnet>.ts.net (docs/BUILD-GUIDE.md,
+# "HTTPS"): turn on HTTPS Certificates for the tailnet, `systemctl enable --now aetherrv-tls-cert.timer`, then:
+# https_port = 443
+# https_host = "0.0.0.0"
+# tls_cert = "/etc/aetherrv/tls/cert.pem"  # written by aetherrv-tls-cert (these two are the defaults)
+# tls_key = "/etc/aetherrv/tls/key.pem"
 # ui_dir = "/opt/aetherrv-rs/ui"          # the UI bundle the gateway serves (this is the default)
 # Who may control besides the touchscreen. Default: only devices owned by this console's Tailscale user.
 # control_subnets = ["192.168.1.0/24"]   # LANs whose browsers get full control (anyone on them!)

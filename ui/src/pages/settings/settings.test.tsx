@@ -3,7 +3,7 @@
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { K, store } from "../../state/store";
-import { loadSettings, resetSettingsData } from "./data";
+import { loadSettings, reachAt, resetSettingsData } from "./data";
 import { Keyboard } from "./Keyboard";
 import { wifiJoin } from "./SystemTabs";
 
@@ -75,5 +75,14 @@ describe("/api/settings loader", () => {
     const a = loadSettings(true), b = loadSettings(true);                // b arrives while a is in flight
     await a; await b;
     await vi.waitFor(() => expect(gets).toBe(3));
+  });
+});
+
+describe("Tailscale: where other browsers reach the console", () => {
+  it("is the HTTPS address when the gateway has HTTPS on (owner, 2026-12-03), else the plain port", () => {
+    expect(reachAt(443)).toBe("https://<name>");
+    expect(reachAt(8443)).toBe("https://<name>:8443");
+    expect(reachAt(null)).toBe("http://<name>:8080");
+    expect(reachAt(undefined)).toBe("http://<name>:8080");
   });
 });

@@ -199,8 +199,12 @@ topic = the requester's reply topic, message expiry = `ttl_ms`.
 
 ## 5. Gateway and the UI protocol
 
-- axum HTTP server on `0.0.0.0:8080` (as today), serving the React bundle (`/`, `/assets/*`) and the same
-  endpoints: `/api/state`, `/api/history` (read-only SQLite connection; works while `aetherrv-history` restarts),
+- axum HTTP server on `[web] host:port` (`0.0.0.0:8080` by default), and with `[web] https_port` an HTTPS
+  listener beside it (`services/gateway/src/tls.rs`, 2026-12-03): rustls, TLS 1.3, HTTP/1.1, this console's own
+  Tailscale certificate (re-read when `aetherrv-tls-cert` replaces it; no restart). The gateway terminates TLS
+  itself so `RemoteAuth` sees each browser's own address; a proxy on the box would make every browser loopback, the
+  kiosk. On the van the plain listener is `127.0.0.1` (the touchscreen) and everyone else uses HTTPS. Both serve
+  the React bundle (`/`, `/assets/*`) and the same endpoints: `/api/state`, `/api/history` (read-only SQLite connection; works while `aetherrv-history` restarts),
   `/api/settings`, `/api/settings/action`, `/api/radar/*` and `/api/traffic/*` (proxied to the weather service's
   Unix socket), `/api/client-info` (kiosk only), `/ws`.
 - **Who may control**: `RemoteAuth` ported exactly: loopback = `kiosk`; `control_subnets`; Tailscale peers via

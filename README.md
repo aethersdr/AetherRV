@@ -60,7 +60,8 @@ against (197 ported tests, golden-parity replays of real CAN captures); that sys
 - **Who can control.** By default, controls and settings changes work only from the van's touchscreen
   (loopback) or from devices owned by the same Tailscale user as the console. `[web] control_subnets` can
   also trust whole LANs, and `control_tailnet = "all"` can trust every tailnet device. Everything else is
-  view-only.
+  view-only. With `[web] https_port`, other browsers use HTTPS with the console's own Tailscale certificate
+  (post-quantum key exchange where the browser offers it), and plain HTTP can be kept to the touchscreen.
 - **The devices stay in charge.** Heat, power, Starlink, switching and every other control only act when a
   person asks. NMEA 2000 keypads, groups, timers and "output follows input" rules live in the load
   controller's own configuration (dual control), so they keep working while the Pi is off; AetherRV never

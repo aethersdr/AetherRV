@@ -1381,3 +1381,58 @@ staying off).
   ch16 and once 42 min on ch15), power 16–51 W, software and update state unchanged; three half-second
   "Obstructed" blips only. AetherRV's Starlink-offline alert (180 s) stays the watch from here.
 
+
+## 62. HTTPS in the gateway (2026-12-03, owner)
+
+The owner wants plain HTTP off the LAN and the tailnet, with the same browsers keeping the same control rights over
+HTTPS and a post-quantum key exchange. Decided with the owner (in a tailnet-inventory session, handed over here):
+- **The gateway terminates TLS itself:** no Tailscale Serve and no local reverse proxy. `RemoteAuth::who()` takes
+  every loopback peer for the touchscreen, so through a proxy on the box every remote browser would get the
+  touchscreen's rights and the logs would lose each browser's name. In the gateway, `control_subnets`,
+  `control_tailnet` and the "arrived on this console's own Tailscale address" check work unchanged.
+- **Certificate:** `tailscale cert` for the console's own ts.net name (HTTPS Certificates is on for the tailnet).
+  A root timer keeps the files current, and the gateway re-reads them without a restart.
+- **Browsers on the LAN without Tailscale:** local DNS records on the van's router and the home router point the
+  same ts.net name at the Pi's LAN address, so they use the same URL and the same publicly trusted certificate.
+  These records go in only after HTTPS is verified.
+- **Port 443** through `CAP_NET_BIND_SERVICE` on the unit (the gateway runs as `aetherrv`).
+- **Plain HTTP on `127.0.0.1:8080`**, the touchscreen only (the panel and the screen helper already use loopback).
+  It stays on the LAN and the tailnet until HTTPS is verified, so no one loses access in between.
+
+Built (not yet deployed):
+- `services/gateway/src/tls.rs`: an HTTPS listener beside the plain one, on with `[web] https_port` (off by
+  default, so the bench and other consoles are unchanged).
+  - rustls with aws-lc-rs, TLS 1.3 only, HTTP/1.1 (the WebSocket upgrades over it). rustls's default groups
+    include X25519MLKEM768, and rustls picks by the client's order, which in current browsers puts the hybrid first.
+  - The gateway doesn't enable rustls's `prefer-post-quantum` feature: it would reorder every TLS client in the
+    workspace (Cerbo, Peplink).
+  - Each handshake runs in its own task with a 10 s limit, 64 at once at most.
+  - Each connection's own addresses go to the handlers exactly as on the plain listener.
+  - A missing or bad certificate, or a failed bind, is logged and retried, and never stops the touchscreen's
+    listener. A pair that doesn't match keeps the certificate already served.
+  - The files are looked at every minute, and at once on SIGHUP (`ExecReload`).
+- `packaging/tls/`: `aetherrv-tls-cert.sh`, `.service` and `.timer` (root; 5 min after boot, then daily).
+  - It gets the name from tailscaled at run time, so the name is written nowhere in the tree.
+  - It writes `/etc/aetherrv/tls/{cert,key}.pem` (root:aetherrv 0640), renaming the key into place, then the
+    certificate.
+  - Installed by `install.sh` but kept out of `units.txt`, so it is never enabled by the installer.
+- Settings → Tailscale shows `https://<name>` once HTTPS is on.
+- Tests: `services/gateway/tests/tls.rs`, over in-memory pipes (no sockets). They cover:
+  - X25519MLKEM768 for a browser-ordered client, and X25519 without it;
+  - TLS 1.3 and HTTP/1.1;
+  - `/api/state`, and `/ws` upgrading over TLS, with `who` from the connection's own address;
+  - no certificate yet, a renewal served without a restart, a mismatched pair or a bad file kept out;
+  - the `[web]` settings.
+
+Deploy, in two steps with the owner's yes for each (the build also carries c361391, the derive "-0.0" fix):
+1. **HTTPS beside HTTP.**
+   - Install the build; restart only the gateway, after the heaters-idle check.
+   - Enable the timer and run the first `tailscale cert`.
+   - In the van's `[web]`: `https_port = 443`, keeping `host` as it is.
+   - Verify:
+     - from a tailnet device, a valid certificate and X25519MLKEM768;
+     - `wss` working, with `who` the device's own `tailscale:…` and not the touchscreen;
+     - from the LAN (by the name, resolved to the LAN address by hand), `lan:…` control;
+     - the panel untouched.
+2. **HTTP to loopback,** once both DNS records are in and LAN browsers work over HTTPS: `host = "127.0.0.1"` and a
+   gateway restart.

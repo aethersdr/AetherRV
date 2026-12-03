@@ -1,0 +1,14 @@
+# The gateway's HTTPS certificate from Tailscale (aetherrv-tls-cert.sh), started by aetherrv-tls-cert.timer.
+# Kept out of packaging/systemd/ (units.txt): cutover.sh enables and restarts every unit listed there, and HTTPS is
+# turned on by the owner, per console (docs/BUILD-GUIDE.md, "HTTPS").
+[Unit]
+Description=AetherRV HTTPS certificate (tailscale cert)
+After=tailscaled.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/opt/aetherrv-rs/bin/aetherrv-tls-cert.sh
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes

@@ -72,7 +72,8 @@ None of these is required; each one you have lights up part of the screen.
   each its own systemd unit, plus a few core services (alerts, history, settings, the low-battery guard). They
   share state over a local MQTT broker (`aetherrv-bus`, Mosquitto on a Unix socket, nothing on the network), so a
   crash or restart of one never takes the others down. `aetherrv.target` starts them all.
-- **`aetherrv-gateway`** serves the screen (a React app) and its WebSocket on port 8080.
+- **`aetherrv-gateway`** serves the screen (a React app) and its WebSocket on port 8080, and optionally HTTPS for
+  other browsers (step 6).
 - **`aetherrv-panel.service`** logs a `kiosk` user into a sway session on the screen and runs the UI full screen.
 - **`aetherrv-admind.socket`** is the only part that runs as root: a small helper with a fixed list of actions
   (Wi-Fi, updates, reboot, CAN recovery) that the Settings page uses.
@@ -380,6 +381,21 @@ After each change: `sudo systemctl restart aetherrv.target` (or just the one ser
 **Remote access (optional):** `sudo systemctl enable --now tailscaled && sudo tailscale up`, then sign in with
 the link it prints (or use Settings → Tailscale on the screen).
 
+**HTTPS (optional, needs Tailscale):** browsers other than the touchscreen can use HTTPS with the console's own
+certificate for `<name>.<tailnet>.ts.net`, which Tailscale gets from Let's Encrypt. The name then appears in the
+public Certificate Transparency logs.
+
+1. In the Tailscale admin console's DNS page, turn on MagicDNS and HTTPS Certificates.
+2. `sudo systemctl enable --now aetherrv-tls-cert.timer && sudo systemctl start aetherrv-tls-cert.service`;
+   `journalctl -u aetherrv-tls-cert` should say "certificate updated". The timer keeps it current from then on,
+   and the gateway picks up a renewed certificate within a minute by itself.
+3. In `[web]`, set `https_port = 443`, then `sudo systemctl restart aetherrv-gateway`. Open
+   `https://<name>.<tailnet>.ts.net` from a device on your tailnet.
+4. For browsers on your Wi-Fi without Tailscale, add a local DNS record on your router that points the same name
+   at the Pi's LAN address (their LAN still needs `control_subnets` to control).
+5. Once every browser uses HTTPS, set `host = "127.0.0.1"` in `[web]` to keep plain HTTP to the touchscreen, and
+   restart the gateway.
+
 **Wi-Fi (optional):** Settings → Wi-Fi on the screen.
 
 **Boot splash (optional, changes `/boot`):** `sudo /opt/aetherrv-rs/src/tools/install_boot_splash.sh`.
@@ -464,6 +480,7 @@ off**. The heater's bus then keeps its termination even if the Pi is unplugged.
 | One card stuck or "module down" | `aetherrv-ctl health`; `journalctl -u aetherrv-<module>`; `sudo systemctl restart aetherrv-<module>` (the others keep running). |
 | A device shows "not connected" | Its address in `aetherrv.toml`, or the network between them (`ping` from the Pi). |
 | Controls are greyed out | That device's `tx_enabled` is off, or you're on a browser that isn't allowed to control (`[web] control_subnets`). |
+| HTTPS doesn't connect | The lines starting "https:" in `journalctl -u aetherrv-gateway` (no certificate yet, or port 443 in use), and `journalctl -u aetherrv-tls-cert`. A browser on the LAN needs the router's DNS record for the name (step 6, HTTPS). |
 
 ## Make it yours: prompts for your AI
 

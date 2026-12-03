@@ -2,9 +2,13 @@
 //!
 //! The gateway holds no device state of its own: restarting it costs the UI a reconnect and nothing else. Who may
 //! control is decided here (`auth::RemoteAuth`), never in the UI alone; the services trust the `client` it sends.
+//!
+//! Plain HTTP on `[web] host:port`, and with `[web] https_port` HTTPS too (`tls`), both serving the same routes. On
+//! the van the plain listener is loopback only, for the touchscreen, and every other browser comes over HTTPS.
 
 pub mod auth;
 pub mod flat;
+pub mod tls;
 
 use aetherrv_core::bus::{Bus, Update};
 use aetherrv_core::command::BoxFuture;
@@ -84,6 +88,8 @@ pub struct App {
     pub history_db: PathBuf,
     pub weather_sock: PathBuf,
     pub coalesce: Duration,
+    /// The HTTPS port when it is on (Settings shows the address to use).
+    pub https_port: Option<u16>,
 }
 
 /// Remote and local address of a connection (for `RemoteAuth`).
@@ -219,7 +225,8 @@ async fn api_settings(State(a): State<Arc<App>>, ConnectInfo(c): ConnectInfo<Con
         async move { adm.call(verb, json!({}), Duration::from_secs(20)).await.unwrap_or_else(|e| json!({"ok": false, "error": e})) }
     };
     let (st, wifi, ts, upd) = tokio::join!(call("status"), call("wifi_status"), call("tailscale_status"), call("update_status"));
-    let mut out = json!({"prefs": prefs, "admin": st, "version": version, "wifi": wifi, "tailscale": ts, "update": upd});
+    let mut out = json!({"prefs": prefs, "admin": st, "version": version, "wifi": wifi, "tailscale": ts, "update": upd,
+                         "https_port": a.https_port});
     if a.who(&c).await.is_none()
         && let Some(t) = out["tailscale"].as_object_mut()
     {
@@ -427,6 +434,11 @@ pub async fn run(cfg: Cfg, bus_socket: Option<PathBuf>) -> anyhow::Result<()> {
     let flat = Arc::new(Flat::new(Value::Object(tx_enabled)));
     tokio::spawn(follow(bus.clone(), flat.clone()));
     let admin_client = aetherrv_core::admin::AdminClient::new(web.str("admin_socket", aetherrv_core::admin::SOCK));
+    // a mistake in the HTTPS settings is logged, not fatal: the touchscreen's plain listener must come up regardless
+    let https = tls::TlsCfg::from_web(&web).unwrap_or_else(|e| {
+        tracing::error!("https off: {e}");
+        None
+    });
     let app = Arc::new(App {
         flat,
         auth: RemoteAuth::new(Box::new(admin_client.clone()), &web.str_list("control_subnets"), &web.str("control_tailnet", "owner")),
@@ -438,13 +450,21 @@ pub async fn run(cfg: Cfg, bus_socket: Option<PathBuf>) -> anyhow::Result<()> {
         history_db: cfg.at("history").str("path", "/var/lib/aetherrv/history.sqlite3").into(),
         weather_sock: cfg.at("radar").str("socket", "/run/aetherrv/weather/weather.sock").into(),
         coalesce: Duration::from_millis(web.i64("coalesce_ms", 33).max(5) as u64),
+        https_port: https.as_ref().map(|t| t.addr.port()),
     });
     let addr: SocketAddr = format!("{}:{}", web.str("host", "0.0.0.0"), web.i64("port", 8080)).parse()?;
     let l = tokio::net::TcpListener::bind(addr).await?;
     tracing::info!("web UI on http://{addr}");
+    let routes = router(app);
+    // in the background, and never fatal: the touchscreen's plain listener runs whatever HTTPS is doing
+    if let Some(t) = https
+        && let Err(e) = tls::spawn(t, routes.clone())
+    {
+        tracing::error!("https off: {e}");
+    }
     aetherrv_core::notify::ready();
     aetherrv_core::notify::spawn_runtime_watchdog();
-    let server = axum::serve(l, router(app).into_make_service_with_connect_info::<Conn>());
+    let server = axum::serve(l, routes.into_make_service_with_connect_info::<Conn>());
     let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     tokio::select! {
         r = server => r?,

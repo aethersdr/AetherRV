@@ -29,6 +29,14 @@ export interface Update {
 export interface SettingsInfo {
   prefs?: Record<string, unknown>; admin?: Admin | null; version?: string | null;
   wifi?: Wifi; tailscale?: Tailscale; update?: Update; error?: string;
+  /** The gateway's HTTPS port when HTTPS is on ([web] https_port). */
+  https_port?: number | null;
+}
+
+/** Where other browsers reach the console by its Tailscale name: HTTPS when it is on, else the plain port. */
+export function reachAt(httpsPort: number | null | undefined): string {
+  if (!httpsPort) return "http://<name>:8080";
+  return `https://<name>${httpsPort === 443 ? "" : `:${httpsPort}`}`;
 }
 
 let info: SettingsInfo | null = null;

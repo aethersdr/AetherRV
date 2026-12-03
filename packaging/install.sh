@@ -67,6 +67,10 @@ install -m 644 "$SRC"/packaging/pam/aetherrv-panel /etc/pam.d/aetherrv-panel
 # would fail every update once /opt/aetherrv is gone.
 install -m 755 "$SRC"/packaging/update/aetherrv-update.sh "$DEST/bin/"
 install -m 644 "$SRC"/packaging/update/aetherrv-update.service /etc/systemd/system/
+# HTTPS's certificate job (packaging/tls/): outside units.txt too, and not enabled here; the owner turns HTTPS on per
+# console (docs/BUILD-GUIDE.md, "HTTPS")
+install -m 755 "$SRC"/packaging/tls/aetherrv-tls-cert.sh "$DEST/bin/"
+install -m 644 "$SRC"/packaging/tls/aetherrv-tls-cert.service "$SRC"/packaging/tls/aetherrv-tls-cert.timer /etc/systemd/system/
 # the shutdown splash waits for the panel to release the display (as it does for the Python kiosk)
 for u in plymouth-reboot plymouth-poweroff plymouth-halt; do
   if [ -d /etc/systemd/system/$u.service.d ] || [ "$MODE" = "--system" ]; then

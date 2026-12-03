@@ -1,0 +1,14 @@
+# Keeps the gateway's HTTPS certificate current: soon after boot, then daily. tailscaled renews the certificate
+# itself when it nears its end; each run copies the current one for the gateway. Enable it to turn HTTPS on
+# (docs/BUILD-GUIDE.md, "HTTPS"): systemctl enable --now aetherrv-tls-cert.timer
+[Unit]
+Description=AetherRV HTTPS certificate, daily
+
+[Timer]
+OnBootSec=5min
+OnCalendar=daily
+RandomizedDelaySec=1h
+Persistent=true
+
+[Install]
+WantedBy=timers.target

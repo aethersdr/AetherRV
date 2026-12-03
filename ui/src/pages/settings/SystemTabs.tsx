@@ -14,7 +14,7 @@ import { settingsAction } from "../../logic/control";
 import { askConfirm } from "../../logic/ui";
 import { useControl, useKey } from "../../state/hooks";
 import { K } from "../../state/store";
-import { kept, useFastPoll, useKept, type SettingsInfo, type Tailscale, type WifiNet } from "./data";
+import { kept, reachAt, useFastPoll, useKept, type SettingsInfo, type Tailscale, type WifiNet } from "./data";
 import { PiChart } from "./PiChart";
 import { openKeyboard } from "./Keyboard";
 
@@ -196,7 +196,7 @@ export const TailscaleTab = memo(function TailscaleTab({ info }: { info: Setting
     <div className="set-rows">
       <div className="set-row"><div><b>Connected</b><small>{`${t.tailnet || ""}${t.user ? ` · ${t.user}` : ""}`}</small></div>
         <div className="set-v"><span className={`pill ${t.online ? "ok-pill" : "bad-pill"}`}>{t.online ? "Online" : "Offline"}</span></div></div>
-      <div className="set-row"><div><b>Name</b><small>Reach AetherRV at http://&lt;name&gt;:8080 from your tailnet</small></div>
+      <div className="set-row"><div><b>Name</b><small>{`Reach AetherRV at ${reachAt(info.https_port)} from your tailnet`}</small></div>
         <div className="set-v"><span>{t.dns || t.name || "—"}</span></div></div>
       <div className="set-row"><div><b>Addresses</b><small>Tailscale IPs</small></div><div className="set-v"><span>{(t.ips ?? []).join("  ·  ") || "—"}</span></div></div>
     </div>
