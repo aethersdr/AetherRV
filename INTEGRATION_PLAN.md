@@ -1436,3 +1436,15 @@ Deploy, in two steps with the owner's yes for each (the build also carries c3613
      - the panel untouched.
 2. **HTTP to loopback,** once both DNS records are in and LAN browsers work over HTTPS: `host = "127.0.0.1"` and a
    gateway restart.
+- **Step A deployed 2026-12-03** (owner: "Deploy Step A now"), edeccf1. The heaters were idle; only the gateway
+  restarted.
+  - The first `tailscale cert` gave a Let's Encrypt certificate valid to 2027-03-03, written root:aetherrv 0640.
+    The timer is on.
+  - `https_port = 443` added to the van's `[web]` (backup kept); `host` unchanged, so plain HTTP still answers on
+    the LAN and the tailnet.
+  - From the van, by name through loopback and through the LAN address: 200, the certificate verified, TLS 1.3 with
+    X25519MLKEM768. `wss` gave `lan:<address>` with control from the LAN address, and the touchscreen on loopback.
+  - From a workstation over the tailnet: 200, verified, X25519MLKEM768. `wss` gave
+    `tailscale:<login>@<node>` with control, as `control_tailnet = "all"` allows.
+  - No other service restarted (the panel included), no unit failed, no warnings.
+  - Next: the DNS records (home router; the van's Peplink), then step 2.
