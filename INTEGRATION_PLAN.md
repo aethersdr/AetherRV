@@ -1448,3 +1448,18 @@ Deploy, in two steps with the owner's yes for each (the build also carries c3613
     `tailscale:<login>@<node>` with control, as `control_tailnet = "all"` allows.
   - No other service restarted (the panel included), no unit failed, no warnings.
   - Next: the DNS records (home router; the van's Peplink), then step 2.
+- **DNS records:**
+  - Home router: added (A, 5 min TTL) and checked: it answers with the Pi's LAN address, and HTTPS by name over
+    that path verifies.
+  - The van's Peplink: skipped by the owner. The Peplink's admin page presents a certificate for another name, so
+    the browser extension couldn't get past the browser's warning. A van Wi-Fi device without Tailscale can't open
+    AetherRV by name away from home.
+- **Step 2 deployed 2026-12-03** (owner: "Do Step B now"): `host = "127.0.0.1"` in the van's `[web]` (backup
+  kept). The heaters were idle; only the gateway restarted.
+  - Plain HTTP now answers on loopback only; from the LAN and Tailscale addresses it is refused.
+  - HTTPS by name from the LAN and the tailnet: verified, X25519MLKEM768; `wss` from the LAN shows `lan:<address>`,
+    and over the tailnet `tailscale:<login>@<node>`.
+  - The panel's page reconnected on loopback, and `heaters-idle.sh` (loopback) still works.
+  - No other service restarted, no unit failed, no warnings.
+  - Anything that used `http://<pi>:8080` from another machine now uses `https://<name>`. Such as
+    `harness/uibench/boot-time.sh`, which polls a console's :8080 from outside.
